@@ -92,7 +92,8 @@ float Model_RenderDistance(struct Entity* e) {
 void Model_GetEntityTransform(struct Model* model, struct Entity* e, struct Matrix* transform) {
 	Vec3 pos = e->Position;
 
-	if (model->bobbing) pos.y += e->Anim.BobbingModel;
+	/* NOTE: the model is no longer moved up and down while walking (e->Anim.BobbingModel). */
+	/* The first person arm/held block bobbing (Model_RenderArm, DrawBlockTransform) is separate and still uses it. */
 	/* Original classic offsets models slightly into ground */
 	if (Game_ClassicMode && (e->Flags & ENTITY_FLAG_CLASSIC_ADJUST))
 		pos.y -= 1.5f / 16.0f;

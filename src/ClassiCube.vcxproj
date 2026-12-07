@@ -375,6 +375,9 @@
     <ClInclude Include="Animations.h" />
     <ClInclude Include="Commands.h" />
     <ClInclude Include="FakePlayer.h" />
+    <ClInclude Include="MeshModel.h" />
+    <ClInclude Include="StudioModel.h" />
+    <ClInclude Include="ModelFiles.h" />
     <ClInclude Include="EntityRenderers.h" />
     <ClInclude Include="LBackend.h" />
     <ClInclude Include="Http.h" />
@@ -573,6 +576,9 @@
     <ClCompile Include="Certs.c" />
     <ClCompile Include="Commands.c" />
     <ClCompile Include="FakePlayer.c" />
+    <ClCompile Include="MeshModel.c" />
+    <ClCompile Include="StudioModel.c" />
+    <ClCompile Include="ModelFiles.c" />
     <ClCompile Include="EntityRenderers.c" />
     <ClCompile Include="GameVersion.c" />
     <ClCompile Include="Graphics_D3D11.c" />

@@ -24,6 +24,8 @@
 #include "Drawer2D.h"
 #include "Audio.h"
 #include "FakePlayer.h"
+#include "ModelFiles.h"
+#include "Model.h"
 
 #define COMMANDS_PREFIX "/client"
 #define COMMANDS_PREFIX_SPACE "/client "
@@ -247,12 +249,47 @@ static struct ChatCommand ResolutionCommand = {
 	}
 };
 
+/* True if the argument clearly names a file rather than one of the built in models: "#3", "reload x", "x.mdl", "dir/x" */
+static cc_bool ModelCommand_LooksLikeFile(const cc_string* orig, const cc_string* file) {
+	if (file->buffer != orig->buffer || file->length != orig->length) return true; /* #number or reload */
+	if (String_IndexOf(file, '/') >= 0 || String_IndexOf(file, '\\') >= 0) return true;
+	return file->length > 4 && (String_CaselessEnds(file, &(const cc_string)String_FromConst(".mdl"))
+	                         || String_CaselessEnds(file, &(const cc_string)String_FromConst(".bbmodel")));
+}
+
 static void ModelCommand_Execute(const cc_string* args, int argsCount) {
-	if (argsCount) {
-		Entity_SetModel(&Entities.CurPlayer->Base, args);
-	} else {
+	struct Entity* e = &Entities.CurPlayer->Base;
+	cc_string file, modelName, desc;
+	char nameBuf[STRING_SIZE + 1], descBuf[FILENAME_SIZE];
+	cc_bool reload, explicit;
+	const char* err;
+
+	if (!argsCount) {
 		Chat_AddRaw("&e/client model: &cYou didn't specify a model name.");
+		return;
 	}
+	if (String_CaselessEqualsConst(args, "list")) { ModelFile_List(); return; }
+	if (!ModelFile_ParseArg(args, &file, &reload)) return;
+
+	explicit = ModelCommand_LooksLikeFile(args, &file);
+	/* a name that is one of the game's own models (or a block id) works like it always did */
+	if (!explicit) {
+		if (Model_Get(&file) || Block_Parse(&file) >= 0) { e->FileAnim = 0; Entity_SetModel(e, &file); return; }
+	}
+
+	String_InitArray(modelName, nameBuf);
+	String_InitArray(desc, descBuf);
+	err = ModelFile_Load(&file, reload, &modelName, &desc);
+	if (err) {
+		if (!explicit && err[0] == 'n') { e->FileAnim = 0; Entity_SetModel(e, &file); return; } /* not a file either: as before */
+		Chat_Add2("&e/client model: &cCouldn't load '&f%s&c': %c", &file, err);
+		if (err[0] == 'n') Chat_AddRaw("&7Looked at the path you gave and in the &fmodels &7folder. &a/client model list &7shows what's there.");
+		return;
+	}
+
+	e->FileAnim = 0;
+	Entity_SetModel(e, &modelName);
+	Chat_Add1("&e/client model: &fModel set to &a%s&f.", &desc);
 }
 
 static struct ChatCommand ModelCommand = {
@@ -262,6 +299,23 @@ static struct ChatCommand ModelCommand = {
 		"&a/client model [name]",
 		"&bnames: &echibi, chicken, creeper, human, pig, sheep",
 		"&e       skeleton, spider, zombie, sit, <numerical block id>",
+		"&eOr a .bbmodel / Half-Life .mdl file: &a/client model robot.mdl&e, &a#3&e (see",
+		"&a/client model list&e for the files in the models folder), &areload <file>&e.",
+	}
+};
+
+static void ModelAnim_Execute(const cc_string* args, int argsCount) {
+	static const cc_string empty = String_FromConst("");
+	ModelFile_AnimCommand(&Entities.CurPlayer->Base, argsCount ? args : &empty);
+}
+
+static struct ChatCommand ModelAnimCommand = {
+	"ModelAnim", ModelAnim_Execute,
+	COMMAND_FLAG_SINGLEPLAYER_ONLY | COMMAND_FLAG_UNSPLIT_ARGS,
+	{
+		"&a/client modelanim [auto|off|list|<name or number>]",
+		"&ePlays an animation of a .mdl/.bbmodel model you set with &a/client model&e.",
+		"&eauto (the default) plays idle/walk/run/jump from how you move, off stands still.",
 	}
 };
 
@@ -978,7 +1032,7 @@ static const struct AirstrafeCvar airstrafe_cvars[] = {
 	{ "stopspeed",     &physics_airstrafe.stopspeed,     &physics_airstrafeDefaults.stopspeed,     true,  "sv_stopspeed, friction floor (units/s)" },
 	{ "maxspeed",      &physics_airstrafe.maxspeed,      &physics_airstrafeDefaults.maxspeed,      false, "sv_maxspeed, max ground speed (units/s)" },
 	{ "icefriction",   &physics_airstrafe.iceFriction,   &physics_airstrafeDefaults.iceFriction,   true,  "friction multiplier on ice" },
-	{ "bunnyjump",     &physics_airstrafe.bunnyFactor,   &physics_airstrafeDefaults.bunnyFactor,   true,  "bunny hop speed limit factor, 0 = none" },
+	{ "bunnyjump",     &physics_airstrafe.bunnyFactor,   &physics_airstrafeDefaults.bunnyFactor,   true,  "bunny hop speed limit, 0 = none (default), HL is 1.7" },
 	{ "rate",          &physics_airstrafe.rate,          &physics_airstrafeDefaults.rate,          false, "updates per second (like fps), 20 = per tick" }
 };
 #define AIRSTRAFE_NUM_CVARS (int)(sizeof(airstrafe_cvars) / sizeof(airstrafe_cvars[0]))
@@ -1702,6 +1756,7 @@ static void OnInit(void) {
 	Commands_Register(&RenderTypeCommand);
 	Commands_Register(&ResolutionCommand);
 	Commands_Register(&ModelCommand);
+	Commands_Register(&ModelAnimCommand);
 	Commands_Register(&SkinCommand);
 	Commands_Register(&TeleportCommand);
 	Commands_Register(&ClearDeniedCommand);
@@ -1733,10 +1788,12 @@ static void OnInit(void) {
 	Commands_Register(&HoldClickCommand);
 	Commands_Register(&FakePlayerCommand);
 	FakePlayer_Init();
+	ModelFiles_Init();
 }
 
 static void OnFree(void) {
 	FakePlayer_Free();
+	ModelFiles_Free();
 	cmds_head = NULL;
 }
 

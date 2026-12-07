@@ -1,0 +1,32 @@
+#ifndef CC_MODELFILES_H
+#define CC_MODELFILES_H
+#include "Core.h"
+CC_BEGIN_HEADER
+
+/* Models loaded from files in the "models" folder (or any path): Blockbench .bbmodel files and Half-Life .mdl files. */
+/* Used by /client model and /client fakeplayer model. Loaded models are kept, so using one again doesn't load it again. */
+struct Entity;
+
+void ModelFiles_Init(void);
+void ModelFiles_Free(void);
+
+/* Finds and loads a model file. arg is a path, or a name in the models folder (the extension is optional). */
+/* reload = load it again even if it was loaded before. */
+/* On success returns NULL and sets modelName to the model name to give Entity_SetModel, and desc to the file used. */
+/* Otherwise returns an error message (starts with "not found" if the file couldn't be found). */
+const char* ModelFile_Load(const cc_string* arg, cc_bool reload, cc_string* modelName, cc_string* desc);
+
+/* Whether the model with this name is one loaded from a file */
+cc_bool ModelFile_IsFileModel(const cc_string* modelName);
+/* Shows the files in the models folder in chat, numbered */
+void ModelFile_List(void);
+/* The name of the n-th (starting at 1) file shown by the last ModelFile_List. Returns false if there isn't one */
+cc_bool ModelFile_NameOfListed(int n, cc_string* name);
+/* Understands the argument of /client model <arg>: "reload <file>" and "#3" (the 3rd file shown by the list). */
+/* Gives the file to load. Returns false (after telling the user) if the argument is a number that isn't in the list. */
+cc_bool ModelFile_ParseArg(const cc_string* arg, cc_string* file, cc_bool* reload);
+/* /client modelanim and /client fakeplayer anim. arg: auto, off, list, or an animation's name or number */
+void ModelFile_AnimCommand(struct Entity* e, const cc_string* arg);
+
+CC_END_HEADER
+#endif

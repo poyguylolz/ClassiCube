@@ -351,6 +351,15 @@
     <ClInclude Include="FakePlayer.h">
       <Filter>Header Files\Game</Filter>
     </ClInclude>
+    <ClInclude Include="MeshModel.h">
+      <Filter>Header Files\Entities</Filter>
+    </ClInclude>
+    <ClInclude Include="StudioModel.h">
+      <Filter>Header Files\Entities</Filter>
+    </ClInclude>
+    <ClInclude Include="ModelFiles.h">
+      <Filter>Header Files\Entities</Filter>
+    </ClInclude>
     <ClInclude Include="VirtualKeyboard.h">
       <Filter>Source Files\Window</Filter>
     </ClInclude>
@@ -613,6 +622,15 @@
     </ClCompile>
     <ClCompile Include="FakePlayer.c">
       <Filter>Source Files\Game</Filter>
+    </ClCompile>
+    <ClCompile Include="MeshModel.c">
+      <Filter>Source Files\Entities</Filter>
+    </ClCompile>
+    <ClCompile Include="StudioModel.c">
+      <Filter>Source Files\Entities</Filter>
+    </ClCompile>
+    <ClCompile Include="ModelFiles.c">
+      <Filter>Source Files\Entities</Filter>
     </ClCompile>
     <ClCompile Include="FancyLighting.c">
       <Filter>Source Files\Map</Filter>

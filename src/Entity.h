@@ -119,6 +119,8 @@ struct Entity {
 	BlockID ModelBlock; /* BlockID, if model name was originally a valid block. */
 	cc_uint8 Flags;
 	cc_uint8 ShouldRender;
+	/* Which animation a .mdl/.bbmodel file model plays: 0 = automatic (idle/walk/run from movement), -1 = none, n = animation n-1 */
+	cc_int16 FileAnim;
 	struct AABB ModelAABB;
 	Vec3 ModelScale, Size;
 	int _skinReqID;
