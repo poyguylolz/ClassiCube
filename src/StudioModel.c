@@ -671,6 +671,7 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 	m->pick.Max.y = 2.0f;
 	m->eyeY       = 26.0f / 16.0f;
 	m->nameY      = 32.5f / 16.0f;
+	m->visualOffsetY = 1.0f; /* raise the MDL geometry one block without moving its hitbox */
 
 	Mem_Free(tmp.quads); Mem_Free(counts); Mem_Free(texSize);
 	if (texBuf) Mem_Free(texBuf);

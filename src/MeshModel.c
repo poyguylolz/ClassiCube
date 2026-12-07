@@ -208,6 +208,7 @@ static void MeshModel_Draw(struct Entity* e) {
 			const struct MeshVertex* v = &m->verts[batch->firstVert + i];
 			float x, y, z, nx, ny, nz, len, s;
 			Mesh_SkinVertex(m, mats, v, &x, &y, &z, &nx, &ny, &nz);
+			y += m->visualOffsetY; /* visual-only offset; collision and picking stay unchanged */
 
 			/* shading like the sides of a block: top 100%, bottom 50%, sides 60% and 80% */
 			len = nx * nx + ny * ny + nz * nz;

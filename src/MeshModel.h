@@ -44,6 +44,7 @@ struct MeshModel {
 	/* 3x3 matrix applied after skinning, to turn the file's coordinates into ClassiCube's (and scale them to blocks) */
 	float coord[9];
 	float nameY, eyeY;
+	float visualOffsetY; /* vertical offset applied only while drawing the mesh */
 	Vec3 size;
 	struct AABB pick;
 
