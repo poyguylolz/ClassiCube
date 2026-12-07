@@ -42,10 +42,15 @@ static void HeldBlockRenderer_RenderModel(void) {
 
 	if (Blocks.Draw[held_block] == DRAW_GAS) {
 		model = Entities.CurPlayer->Base.Model;
-		SetHeldModel(model);
-		Vec3_Set(held_entity.ModelScale, 1.0f, 1.0f, 1.0f);
-
-		Model_RenderArm(model, &held_entity);
+		/* Animated file models (e.g. Half-Life .mdl) have their own mesh
+		   textures and do not have a classic first-person arm texture/model.
+		   Do not pass them to Model_RenderArm: it expects model->defaultTex
+		   and would dereference NULL for these models. */
+		if (model->defaultTex) {
+			SetHeldModel(model);
+			Vec3_Set(held_entity.ModelScale, 1.0f, 1.0f, 1.0f);
+			Model_RenderArm(model, &held_entity);
+		}
 		Gfx_SetAlphaTest(false);
 	}
 	else {

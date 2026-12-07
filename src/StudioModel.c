@@ -663,6 +663,15 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 
 	MeshModel_Finish(m);
 
+	/* A Studio model is a replacement appearance, not a replacement player
+	   hitbox. Keep player collision, picking, eye, and name heights consistent
+	   with the built-in humanoid even when the mesh itself is shorter. */
+	m->size.y     = 28.1f / 16.0f;
+	m->pick.Min.y = 0.0f;
+	m->pick.Max.y = 2.0f;
+	m->eyeY       = 26.0f / 16.0f;
+	m->nameY      = 32.5f / 16.0f;
+
 	Mem_Free(tmp.quads); Mem_Free(counts); Mem_Free(texSize);
 	if (texBuf) Mem_Free(texBuf);
 	*out = m;
