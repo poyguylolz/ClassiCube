@@ -98,6 +98,9 @@ add_library(classicube SHARED
         ../../src/SystemFonts.c
         ../../src/Commands.c
         ../../src/FakePlayer.c
+        ../../src/MeshModel.c
+        ../../src/StudioModel.c
+        ../../src/ModelFiles.c
         ../../src/EntityRenderers.c
         ../../src/Audio_SLES.c
         ../../src/TouchUI.c
