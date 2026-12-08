@@ -907,7 +907,7 @@ const struct AirstrafeVars physics_airstrafeDefaults = {
 	true    /* swim */
 };
 struct AirstrafeVars physics_airstrafe = {
-	10.0f, 10.0f, 4.0f, 2.0f, 100.0f, 320.0f, 0.2f, 1.7f, 20.0f, false, true
+	10.0f, 10.0f, 4.0f, 2.0f, 100.0f, 320.0f, 0.2f, 0.0f, 100.0f, true, true
 };
 
 #define PM_UNITS_PER_BLOCK 40.0f
