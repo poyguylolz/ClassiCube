@@ -901,9 +901,9 @@ const struct AirstrafeVars physics_airstrafeDefaults = {
 	100.0f, /* stopspeed */
 	320.0f, /* maxspeed */
 	0.2f,   /* iceFriction */
-	1.7f,   /* bunnyFactor */
-	20.0f,  /* rate */
-	false,  /* autohop */
+	0.0f,   /* bunnyFactor */
+	100.0f,  /* rate */
+	true,  /* autohop */
 	true    /* swim */
 };
 struct AirstrafeVars physics_airstrafe = {
