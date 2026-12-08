@@ -121,6 +121,10 @@ struct Entity {
 	cc_uint8 ShouldRender;
 	/* Which animation a .mdl/.bbmodel file model plays: 0 = automatic (idle/walk/run from movement), -1 = none, n = animation n-1 */
 	cc_int16 FileAnim;
+	/* Half-Life .mdl models: the 'body' value (picks one sub model of each body part), and the top/bottom colours */
+	/*  (0-255 hues) of the model's remappable textures. FileColors = false means the model's own colours */
+	cc_uint8 FileColors, FileTopColor, FileBottomColor;
+	int FileBody;
 	struct AABB ModelAABB;
 	Vec3 ModelScale, Size;
 	int _skinReqID;

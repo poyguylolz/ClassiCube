@@ -121,6 +121,7 @@ static void Entity_SetBlockModel(struct Entity* e, const cc_string* model) {
 
 void Entity_SetModel(struct Entity* e, const cc_string* model) {
 	cc_string name, scale;
+	struct Model* oldModel = e->Model;
 	Vec3_Set(e->ModelScale, 1,1,1);
 	String_UNSAFE_Separate(model, '|', &name, &scale);
 
@@ -133,6 +134,9 @@ void Entity_SetModel(struct Entity* e, const cc_string* model) {
 	e->ModelBlock = BLOCK_AIR;
 	e->Model      = Model_Get(&name);
 	if (!e->Model) Entity_SetBlockModel(e, &name);
+
+	/* body/colour choices belong to one .mdl model, so they don't carry over to a different model */
+	if (e->Model != oldModel) { e->FileBody = 0; e->FileColors = false; }
 
 	Entity_ParseScale(e, &scale);
 	Entity_UpdateModelBounds(e);

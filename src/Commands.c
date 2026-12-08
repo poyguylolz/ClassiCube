@@ -319,6 +319,38 @@ static struct ChatCommand ModelAnimCommand = {
 	}
 };
 
+static void ModelBody_Execute(const cc_string* args, int argsCount) {
+	static const cc_string empty = String_FromConst("");
+	ModelFile_BodyCommand(&Entities.CurPlayer->Base, argsCount ? args : &empty);
+}
+
+static struct ChatCommand ModelBodyCommand = {
+	"ModelBody", ModelBody_Execute,
+	COMMAND_FLAG_SINGLEPLAYER_ONLY | COMMAND_FLAG_UNSPLIT_ARGS,
+	{
+		"&a/client modelbody [list|<number>|<part> <model>|reset]",
+		"&eChooses the body of a Half-Life .mdl model you set with &a/client model&e: which",
+		"&emodel of each body part (heads, helmets, weapons...) is drawn, like the 'body' setting.",
+		"&e&a<number>&e is the body value, &a<part> <model>&e changes one part (names or numbers from 0).",
+	}
+};
+
+static void ModelColor_Execute(const cc_string* args, int argsCount) {
+	static const cc_string empty = String_FromConst("");
+	ModelFile_ColorCommand(&Entities.CurPlayer->Base, argsCount ? args : &empty);
+}
+
+static struct ChatCommand ModelColorCommand = {
+	"ModelColor", ModelColor_Execute,
+	COMMAND_FLAG_SINGLEPLAYER_ONLY | COMMAND_FLAG_UNSPLIT_ARGS,
+	{
+		"&a/client modelcolor [<top> <bottom>|top <n>|bottom <n>|off]",
+		"&eChanges the colours of the upper (top) and lower (bottom) body of Half-Life player",
+		"&emodels (the ones with a DM_Base texture), as numbers from 0 to 255 like the game's",
+		"&etopcolor/bottomcolor settings. &aoff&e goes back to the model's own colours.",
+	}
+};
+
 static void SkinCommand_Execute(const cc_string* args, int argsCount) {
 	if (argsCount) {
 		Entity_SetSkin(&Entities.CurPlayer->Base, args);
@@ -1757,6 +1789,8 @@ static void OnInit(void) {
 	Commands_Register(&ResolutionCommand);
 	Commands_Register(&ModelCommand);
 	Commands_Register(&ModelAnimCommand);
+	Commands_Register(&ModelBodyCommand);
+	Commands_Register(&ModelColorCommand);
 	Commands_Register(&SkinCommand);
 	Commands_Register(&TeleportCommand);
 	Commands_Register(&ClearDeniedCommand);

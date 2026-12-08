@@ -723,19 +723,83 @@ static cc_bool BB_FindModelFile(const cc_string* arg_, char** data, int* len, cc
 	return false;
 }
 
-/* reads <model>T.mdl / <model>01.mdl next to the model */
+/* Reads the other files that belong to a .mdl model, which sit next to it: */
+/*  - "<name>T.mdl": the textures (GoldSrc's tools wrote this as "<name>t.mdl" too, which is what most models come with) */
+/*  - "<name>01.mdl" to "<name>07.mdl" (and up): extra animations ("sequence groups"), also used by deathmatch player models */
+/* Half-Life ran on Windows, so files were found whatever their case was: "scientistt.mdl", "ScientistT.mdl" and "SCIENTISTT.MDL" */
+/*  are all the same file there. Here that has to be done by hand, as most systems tell upper and lower case apart. */
+struct MF_Lookup { cc_string want; char found[FILENAME_SIZE]; int foundLen; };
+
+static void MF_LookupCallback(const cc_string* filename, void* obj, int isDirectory) {
+	struct MF_Lookup* l = (struct MF_Lookup*)obj;
+	cc_string name; int slash;
+	if (isDirectory || l->foundLen) return;
+
+	slash = max(String_LastIndexOf(filename, '/'), String_LastIndexOf(filename, '\\'));
+	name  = String_UNSAFE_SubstringAt(filename, slash + 1);
+	if (name.length >= FILENAME_SIZE || !String_CaselessEquals(&name, &l->want)) return;
+
+	Mem_Copy(l->found, name.buffer, name.length);
+	l->found[name.length] = '\0';
+	l->foundLen = name.length;
+}
+
+/* mode: 0 = as it is, 1 = lower case, 2 = upper case */
+static void MF_AppendCase(cc_string* dst, const cc_string* src, int mode) {
+	int i;
+	for (i = 0; i < src->length; i++)
+	{
+		char c = src->buffer[i];
+		if (mode == 1 && c >= 'A' && c <= 'Z') c = (char)(c + 32);
+		if (mode == 2 && c >= 'a' && c <= 'z') c = (char)(c - 32);
+		String_Append(dst, c);
+	}
+}
+
 static cc_bool MF_ReadExternal(void* ctx, const char* suffix, cc_uint8** data, int* len) {
+	/* the first two are what files usually are called (e.g. "scientistT.mdl" and "scientistt.mdl"), then all lower/upper case */
+	static const cc_uint8 modes[4][2] = { {0,0}, {0,1}, {1,1}, {2,2} };
 	const cc_string* mainPath = (const cc_string*)ctx;
-	cc_string path; char pathBuf[FILENAME_SIZE];
-	char* buf; int n;
+	cc_string suf = String_FromReadonly(suffix);
+	cc_string dir, base, path, dirOnly;
+	char pathBuf[FILENAME_SIZE];
+	struct MF_Lookup look;
+	char* buf; int n, slash, i;
 
+	slash = max(String_LastIndexOf(mainPath, '/'), String_LastIndexOf(mainPath, '\\'));
+	dir   = String_UNSAFE_Substring(mainPath, 0, slash + 1); /* includes the slash */
+	base  = String_UNSAFE_SubstringAt(mainPath, slash + 1);
+	if (BB_HasExt(&base, ".mdl", 4)) base.length -= 4;
+
+	for (i = 0; i < 4; i++)
+	{
+		String_InitArray(path, pathBuf);
+		String_AppendString(&path, &dir);
+		MF_AppendCase(&path, &base, modes[i][0]);
+		MF_AppendCase(&path, &suf,  modes[i][1]);
+		String_AppendConst(&path, ".mdl");
+		if (BB_TryRead(&path, &buf, &n)) { *data = (cc_uint8*)buf; *len = n; return true; }
+	}
+
+	/* some other mix of cases: look through the folder for a file that matches when case is ignored */
+	Mem_Set(&look, 0, sizeof(look));
 	String_InitArray(path, pathBuf);
-	String_AppendString(&path, mainPath);
-	if (BB_HasExt(&path, ".mdl", 4)) path.length -= 4;
-	String_AppendConst(&path, suffix);
+	String_AppendString(&path, &base);
+	String_AppendString(&path, &suf);
 	String_AppendConst(&path, ".mdl");
+	look.want = path;
 
-	if (!BB_TryRead(&path, &buf, &n)) return false;
+	dirOnly = slash > 0 ? String_UNSAFE_Substring(mainPath, 0, slash) : String_FromReadonly(".");
+	if (Directory_Enum(&dirOnly, &look, MF_LookupCallback) || !look.foundLen) return false;
+
+	{
+		cc_string full; char fullBuf[FILENAME_SIZE]; cc_string foundName;
+		String_InitArray(full, fullBuf);
+		String_AppendString(&full, &dir);
+		foundName = String_Init(look.found, look.foundLen, look.foundLen);
+		String_AppendString(&full, &foundName);
+		if (!BB_TryRead(&full, &buf, &n)) return false;
+	}
 	*data = (cc_uint8*)buf; *len = n;
 	return true;
 }
@@ -1285,6 +1349,29 @@ static void MF_MakeName(char* dst, const cc_string* usedPath) {
 	out.buffer[out.length] = '\0';
 }
 
+/* Animations in <name>01.mdl, <name>02.mdl... that couldn't be found don't play, so say which ones are missing */
+static void MF_WarnMissingGroups(struct MeshModel* m, const cc_string* usedPath) {
+	cc_uint32 missing = StudioModel_MissingGroups(m);
+	cc_string line, base; char lineBuf[STRING_SIZE * 2];
+	int i, count = 0;
+	if (!missing) return;
+
+	base = String_UNSAFE_SubstringAt(usedPath, max(String_LastIndexOf(usedPath, '/'), String_LastIndexOf(usedPath, '\\')) + 1);
+	if (BB_HasExt(&base, ".mdl", 4)) base.length -= 4;
+
+	String_InitArray(line, lineBuf);
+	String_AppendConst(&line, "&e/client: &cAnimation files not found next to the model (their animations won't play): &f");
+	for (i = 1; i < 32; i++)
+	{
+		if (!(missing & (1u << i))) continue;
+		if (count++) String_AppendConst(&line, ", ");
+		String_AppendString(&line, &base);
+		String_Append(&line, (char)('0' + i / 10)); String_Append(&line, (char)('0' + i % 10));
+		String_AppendConst(&line, ".mdl");
+	}
+	Chat_AddOf(&line, MSG_TYPE_NORMAL);
+}
+
 const char* ModelFile_Load(const cc_string* arg, cc_bool reload, cc_string* modelName, cc_string* desc) {
 	cc_string usedPath; char usedBuf[FILENAME_SIZE], keyBuf[FILENAME_SIZE];
 	cc_string key, tmp;
@@ -1324,7 +1411,10 @@ const char* ModelFile_Load(const cc_string* arg, cc_bool reload, cc_string* mode
 	if (isMdl) {
 		struct MeshModel* m = NULL;
 		err = StudioModel_Load((const cc_uint8*)text, len, MF_ReadExternal, &usedPath, f->name, &m);
-		if (!err) { f->mesh = m; Model_Register(&m->model); m->registered = true; }
+		if (!err) {
+			f->mesh = m; Model_Register(&m->model); m->registered = true;
+			MF_WarnMissingGroups(m, &usedPath);
+		}
 	} else {
 		Mem_Set(&doc, 0, sizeof(doc));
 		doc.src = text; doc.len = len;
@@ -1360,7 +1450,7 @@ cc_bool ModelFile_IsFileModel(const cc_string* modelName) {
 /*########################################################################################################################*
 *----------------------------------------------------------Listing / anims------------------------------------------------*
 *#########################################################################################################################*/
-#define MF_MAX_LISTED 64
+#define MF_MAX_LISTED 256
 static char mf_listed[MF_MAX_LISTED][80];
 static int  mf_numListed;
 
@@ -1376,12 +1466,58 @@ static void MF_ListCallback(const cc_string* filename, void* obj, int isDirector
 	mf_numListed++;
 }
 
+/* True if "<other>.mdl" is in the list, ignoring case. base is the name without ".mdl" */
+static cc_bool MF_ListHas(const cc_string* base) {
+	int i;
+	for (i = 0; i < mf_numListed; i++)
+	{
+		cc_string entry = String_FromReadonly(mf_listed[i]);
+		if (entry.length != base->length + 4) continue;
+		entry.length = base->length;
+		if (String_CaselessEquals(&entry, base)) return true;
+	}
+	return false;
+}
+
+/* "scientistt.mdl" (textures) and "scientist01.mdl" (animations) are parts of "scientist.mdl", not models you load by themselves */
+static cc_bool MF_IsCompanionFile(int index) {
+	cc_string name = String_FromReadonly(mf_listed[index]), base;
+	char last;
+	if (!BB_HasExt(&name, ".mdl", 4)) return false;
+	name.length -= 4;
+	if (name.length < 2) return false;
+
+	last = name.buffer[name.length - 1];
+	if (last == 't' || last == 'T') {
+		base = String_UNSAFE_Substring(&name, 0, name.length - 1);
+		if (MF_ListHas(&base)) return true;
+	}
+	if (name.length >= 3 && last >= '0' && last <= '9' && name.buffer[name.length - 2] >= '0' && name.buffer[name.length - 2] <= '9') {
+		base = String_UNSAFE_Substring(&name, 0, name.length - 2);
+		if (MF_ListHas(&base)) return true;
+	}
+	return false;
+}
+
 void ModelFile_List(void) {
 	cc_string dir = String_FromConst(BB_MODELS_DIR);
-	int i, j;
+	int i, j, kept;
 
 	mf_numListed = 0;
 	Directory_Enum(&dir, NULL, MF_ListCallback);
+
+	/* leave out the extra files of models that have them (done in two steps, as what is a companion depends on the whole list) */
+	{
+		cc_uint8 hide[MF_MAX_LISTED];
+		for (i = 0; i < mf_numListed; i++) hide[i] = (cc_uint8)MF_IsCompanionFile(i);
+		for (i = 0, kept = 0; i < mf_numListed; i++)
+		{
+			if (hide[i]) continue;
+			if (kept != i) Mem_Copy(mf_listed[kept], mf_listed[i], sizeof(mf_listed[0]));
+			kept++;
+		}
+		mf_numListed = kept;
+	}
 	/* in alphabetical order, so numbers stay the same between runs */
 	for (i = 1; i < mf_numListed; i++)
 	{
@@ -1475,4 +1611,153 @@ void ModelFile_AnimCommand(struct Entity* e, const cc_string* arg) {
 	e->FileAnim = (cc_int16)(i + 1);
 	n = i + 1;
 	Chat_Add2("&e/client: &fPlaying animation &a%c &f(%i) on repeat.", m->animNames[i], &n);
+}
+
+
+/*########################################################################################################################*
+*---------------------------------------------------------Body / colours--------------------------------------------------*
+*#########################################################################################################################*/
+static struct MeshModel* MF_MeshOf(struct Entity* e) {
+	struct FileModel* f = MF_FindByModel(e->Model);
+	return f ? f->mesh : NULL;
+}
+
+/* Finds a body part by its number (starting at 0) or its name. Returns -1 if there's no such part */
+static int MF_FindBodyPart(const struct MeshModel* m, const cc_string* arg) {
+	int i, n;
+	for (i = 0; i < m->numBodyParts; i++)
+	{
+		cc_string name = String_FromReadonly(m->bodyParts[i].name);
+		if (String_CaselessEquals(&name, arg)) return i;
+	}
+	if (Convert_ParseInt(arg, &n) && n >= 0 && n < m->numBodyParts) return n;
+	return -1;
+}
+/* Finds a sub model of a body part by its number (starting at 0) or its name. Returns -1 if there's no such model */
+static int MF_FindSubModel(const struct MeshModel* m, int part, const cc_string* arg) {
+	const struct MeshBodyPart* p = &m->bodyParts[part];
+	int i, n;
+	for (i = 0; i < p->count; i++)
+	{
+		cc_string name = String_FromReadonly(m->subNames[p->firstSub + i]);
+		if (name.length && String_CaselessEquals(&name, arg)) return i;
+	}
+	if (Convert_ParseInt(arg, &n) && n >= 0 && n < p->count) return n;
+	return -1;
+}
+
+static void MF_ListBody(const struct MeshModel* m, const struct Entity* e) {
+	cc_string line; char lineBuf[STRING_SIZE * 2];
+	int i, k, shown;
+
+	Chat_Add1("&e/client: &fBody value is &a%i&f. Body parts (&a/client modelbody <part> <model>&f, or &a<number>&f):", &e->FileBody);
+	for (i = 0; i < m->numBodyParts; i++)
+	{
+		const struct MeshBodyPart* p = &m->bodyParts[i];
+		int cur = MeshModel_BodyShows(m, e->FileBody, i, 0) ? 0 : -1;
+		for (k = 0; k < p->count && cur < 0; k++) { if (MeshModel_BodyShows(m, e->FileBody, i, k)) cur = k; }
+
+		String_InitArray(line, lineBuf);
+		String_AppendConst(&line, "&e");  String_AppendInt(&line, i);
+		String_AppendConst(&line, " &f");
+		String_AppendConst(&line, p->name[0] ? p->name : "(unnamed)");
+		String_AppendConst(&line, "&7:");
+		for (k = 0, shown = 0; k < p->count && shown < 12; k++, shown++)
+		{
+			String_AppendConst(&line, k == cur ? " &a" : " &7");
+			String_AppendInt(&line, k);
+			if (m->subNames[p->firstSub + k][0]) { String_Append(&line, '='); String_AppendConst(&line, m->subNames[p->firstSub + k]); }
+		}
+		if (k < p->count) String_AppendConst(&line, " &7...");
+		Chat_AddOf(&line, MSG_TYPE_NORMAL);
+	}
+}
+
+void ModelFile_BodyCommand(struct Entity* e, const cc_string* arg) {
+	struct MeshModel* m = MF_MeshOf(e);
+	cc_string a, rest;
+	int val, part, sub, cur;
+
+	if (!m) { Chat_AddRaw("&e/client: &fThis only works with a model loaded from a Half-Life .mdl file."); return; }
+	if (m->numBodyParts < 1 || (m->numBodyParts == 1 && m->bodyParts[0].count < 2)) {
+		Chat_AddRaw("&e/client: &fThat model only has one body (no body parts to choose from).");
+		return;
+	}
+
+	if (!arg->length || String_CaselessEqualsConst(arg, "list")) { MF_ListBody(m, e); return; }
+	if (String_CaselessEqualsConst(arg, "reset") || String_CaselessEqualsConst(arg, "default")) {
+		e->FileBody = 0;
+		Chat_AddRaw("&e/client: &fBody reset to 0 (the first model of every body part).");
+		return;
+	}
+
+	String_UNSAFE_Separate(arg, ' ', &a, &rest);
+	while (rest.length && rest.buffer[0] == ' ') rest = String_UNSAFE_SubstringAt(&rest, 1);
+
+	if (!rest.length) {
+		/* the plain body value, the way Half-Life's "body" setting works */
+		if (!Convert_ParseInt(&a, &val) || val < 0) {
+			Chat_AddRaw("&e/client: &cUse a body number (0 or more), or &f<part> <model>&c. &a/client modelbody list&c shows them.");
+			return;
+		}
+		e->FileBody = val;
+		Chat_Add1("&e/client: &fBody set to &a%i&f.", &val);
+		return;
+	}
+
+	part = MF_FindBodyPart(m, &a);
+	if (part < 0) { Chat_AddRaw("&e/client: &cNo body part with that name or number. Use &fmodelbody list&c."); return; }
+	sub = MF_FindSubModel(m, part, &rest);
+	if (sub < 0) { Chat_AddRaw("&e/client: &cThat body part has no model with that name or number. Use &fmodelbody list&c."); return; }
+
+	/* changes just this part's step of the body value, like SetBodygroup does */
+	cur = (e->FileBody / m->bodyParts[part].base) % m->bodyParts[part].count;
+	e->FileBody += (sub - cur) * m->bodyParts[part].base;
+	Chat_Add3("&e/client: &fBody part &a%c&f is now model &a%i&f (body value &a%i&f).", m->bodyParts[part].name, &sub, &e->FileBody);
+}
+
+void ModelFile_ColorCommand(struct Entity* e, const cc_string* arg) {
+	struct MeshModel* m = MF_MeshOf(e);
+	cc_string a, rest;
+	int top, bottom, val;
+
+	if (!m) { Chat_AddRaw("&e/client: &fThis only works with a model loaded from a Half-Life .mdl file."); return; }
+	if (!m->numRemaps) {
+		Chat_AddRaw("&e/client: &fThat model has no textures with changeable colours (player models have a &aDM_Base&f or &aRemap&f one).");
+		return;
+	}
+
+	top = e->FileColors ? e->FileTopColor : 0; bottom = e->FileColors ? e->FileBottomColor : 0;
+	if (!arg->length || String_CaselessEqualsConst(arg, "list")) {
+		if (e->FileColors) {
+			Chat_Add2("&e/client: &fTop colour &a%i&f, bottom colour &a%i&f. (&a/client modelcolor <top> <bottom>&f, 0 to 255, or &aoff&f)", &top, &bottom);
+		} else {
+			Chat_AddRaw("&e/client: &fUsing the model's own colours. &a/client modelcolor <top> <bottom>&f changes the upper and lower body (0 to 255).");
+		}
+		return;
+	}
+	if (String_CaselessEqualsConst(arg, "off") || String_CaselessEqualsConst(arg, "reset") || String_CaselessEqualsConst(arg, "default")) {
+		e->FileColors = false;
+		Chat_AddRaw("&e/client: &fBack to the model's own colours.");
+		return;
+	}
+
+	String_UNSAFE_Separate(arg, ' ', &a, &rest);
+	while (rest.length && rest.buffer[0] == ' ') rest = String_UNSAFE_SubstringAt(&rest, 1);
+
+	if (String_CaselessEqualsConst(&a, "top") || String_CaselessEqualsConst(&a, "bottom")) {
+		if (!Convert_ParseInt(&rest, &val) || val < 0 || val > 255) { Chat_AddRaw("&e/client: &cColours are numbers from 0 to 255."); return; }
+		if (String_CaselessEqualsConst(&a, "top")) top = val; else bottom = val;
+	} else if (!Convert_ParseInt(&a, &top) || top < 0 || top > 255) {
+		Chat_AddRaw("&e/client: &cUsage: &f/client modelcolor <top> <bottom>&c (0 to 255), &ftop <n>&c, &fbottom <n>&c or &foff&c.");
+		return;
+	} else if (!rest.length) {
+		bottom = top; /* one number: the same for both */
+	} else if (!Convert_ParseInt(&rest, &bottom) || bottom < 0 || bottom > 255) {
+		Chat_AddRaw("&e/client: &cColours are numbers from 0 to 255.");
+		return;
+	}
+
+	e->FileColors = true; e->FileTopColor = (cc_uint8)top; e->FileBottomColor = (cc_uint8)bottom;
+	Chat_Add2("&e/client: &fTop colour &a%i&f, bottom colour &a%i&f.", &top, &bottom);
 }

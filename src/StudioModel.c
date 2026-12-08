@@ -24,7 +24,15 @@
 #define STUDIO_MAX_SEQS     2048
 #define STUDIO_MAX_GROUPS   32
 #define STUDIO_MAX_QUADS    120000
+#define STUDIO_NF_COLORMAP  0x08 /* texture's colours can be changed (player models) - an Xash3D flag, not in Valve's studio.h */
 #define STUDIO_NF_MASKED    0x40
+#define STUDIO_MAX_SUBMODELS 256  /* per body part */
+#define STUDIO_MAX_TOTAL_SUBMODELS 1024
+/* The palette ranges that the top and bottom colours replace in player models (like Xash3D's PLATE_HUE and SUIT_HUE ranges) */
+#define STUDIO_TOP_START    160
+#define STUDIO_TOP_END      191
+#define STUDIO_BOTTOM_START 192
+#define STUDIO_BOTTOM_END   223
 #define STUDIO_UNITS_PER_BLOCK 40.0f
 
 /* All reads are bounds checked, so a broken or malicious file can't read outside of the buffer. (Files are little endian) */
@@ -74,6 +82,7 @@ struct StudioData {
 	int numBones; struct StudioBone bones[MESH_MAX_BONES];
 	int numSeqs;  struct StudioSeq* seqs;
 	cc_uint8* groupBuf[STUDIO_MAX_GROUPS]; int groupLen[STUDIO_MAX_GROUPS];
+	cc_uint32 groupTried, groupMissing; /* bit n = animation file n (<name>0n.mdl) was looked for / couldn't be used */
 };
 
 static void Studio_FreeData(struct MeshModel* m) {
@@ -281,8 +290,8 @@ static void Studio_EvalBones(struct MeshModel* m, int anim, double time, float* 
 /*########################################################################################################################*
 *----------------------------------------------------------Mesh loading---------------------------------------------------*
 *#########################################################################################################################*/
-struct TmpQuad { int tex; struct MeshVertex v[4]; };
-struct TmpMesh { struct TmpQuad* quads; int count, cap; };
+struct TmpQuad { int tex, part, sub; struct MeshVertex v[4]; };
+struct TmpMesh { struct TmpQuad* quads; int count, cap; int curPart, curSub; };
 
 static cc_bool Tmp_Add(struct TmpMesh* t, const struct TmpQuad* q) {
 	if (t->count == t->cap) {
@@ -291,7 +300,10 @@ static cc_bool Tmp_Add(struct TmpMesh* t, const struct TmpQuad* q) {
 		if (!mem) return false;
 		t->quads = mem; t->cap = cap;
 	}
-	t->quads[t->count++] = *q;
+	t->quads[t->count] = *q;
+	t->quads[t->count].part = t->curPart;
+	t->quads[t->count].sub  = t->curSub;
+	t->count++;
 	return true;
 }
 
@@ -394,9 +406,23 @@ static const char* Studio_ReadMesh(struct TmpMesh* tmp, const struct StudioFile*
 static int Studio_PowOf2(int v) { int p = 1; while (p < v) p <<= 1; return p; }
 
 /* Turns the 256 colour textures into bitmaps (padded to a power of 2 size). texSize gets the padded size of each texture. */
-static const char* Studio_ReadTextures(const struct StudioFile* f, struct Bitmap* bitmaps, float* texSize) {
+static cc_bool Studio_NameStarts(const char* name, const char* prefix) {
+	int i;
+	for (i = 0; prefix[i]; i++)
+	{
+		char c = name[i];
+		if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+		if (c != prefix[i]) return false;
+	}
+	return true;
+}
+
+/* Textures that are remappable keep their palette indices, so they can be recoloured when the top/bottom colours change */
+static const char* Studio_ReadTextures(const struct StudioFile* f, struct MeshModel* m, float* texSize) {
+	struct Bitmap* bitmaps = m->bitmaps;
 	const cc_uint8* b = f->b; int len = f->len;
 	int i, x, y;
+	char name[64];
 
 	for (i = 0; i < f->numTextures; i++)
 	{
@@ -425,6 +451,13 @@ static const char* Studio_ReadTextures(const struct StudioFile* f, struct Bitmap
 		}
 		bitmaps[i].scan0 = px; bitmaps[i].width = pw; bitmaps[i].height = ph;
 		texSize[i * 2] = (float)pw; texSize[i * 2 + 1] = (float)ph;
+
+		/* player models: "DM_Base" and "Remap..." textures (or any texture with the colormap flag) */
+		RdStr(b, len, off, name, sizeof(name));
+		if ((flags & STUDIO_NF_COLORMAP) || Studio_NameStarts(name, "dm_base") || Studio_NameStarts(name, "remap")) {
+			if (!MeshModel_AddRemap(m, i, &b[index], w, h, &b[pal], (flags & STUDIO_NF_MASKED) != 0,
+									STUDIO_TOP_START, STUDIO_TOP_END, STUDIO_BOTTOM_START, STUDIO_BOTTOM_END)) return "out of memory";
+		}
 	}
 	return NULL;
 }
@@ -445,6 +478,11 @@ static cc_bool Studio_CheckHeader(const cc_uint8* b, int len, const char** err) 
 	return true;
 }
 
+cc_uint32 StudioModel_MissingGroups(const struct MeshModel* m) {
+	const struct StudioData* d = (const struct StudioData*)m->data;
+	return d ? d->groupMissing : 0;
+}
+
 const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read, void* ctx, const char* modelName, struct MeshModel** out) {
 	struct MeshModel* m = NULL;
 	struct StudioData* d = NULL;
@@ -454,6 +492,8 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 	const char* err = NULL;
 	int numBones, boneIndex, numSeq, seqIndex, numGroups, numBody, bodyIndex, numSkinFamilies;
 	int i, j, k, numTex;
+	int totalSubs, sub, runBase, numSlots;
+	int *fill, *first;
 	int skin[256];
 	float* texSize = NULL;
 	int* counts = NULL;
@@ -487,6 +527,7 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 	eyeZ      = RdF32(d->buf, len, 76 + 8);
 
 	/* ---- bones ---- */
+	if (numBones == 0 && mainFile.numTextures > 0) { err = "that's the texture file of a model (the ...T.mdl one), load the main model instead"; goto fail; }
 	if (numBones < 1 || numBones > MESH_MAX_BONES) { err = "model has no bones, or too many (128 is the most)"; goto fail; }
 	if (boneIndex < 0 || !Rd_Ok(len, boneIndex, numBones * STUDIO_BONE_SIZE)) { err = "bone data runs past the end of the file"; goto fail; }
 	d->numBones = numBones; m->numBones = numBones;
@@ -526,15 +567,21 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 		seq->valid     = false;
 
 		if (seq->numFrames < 1 || seq->numFrames > 65535 || seq->fps <= 0.0f || seq->fps > 1000.0f) continue;
-		if (seq->group > 0 && !d->groupBuf[seq->group] && read) {
-			/* animations in extra files named like <model>01.mdl */
+		if (seq->group > 0 && !d->groupBuf[seq->group] && read && !(d->groupTried & (1u << seq->group))) {
+			/* animations in extra files named like <model>01.mdl .. <model>07.mdl (each file is only looked for once) */
 			char suffix[8]; cc_uint8* gbuf = NULL; int glen = 0;
+			d->groupTried |= (1u << seq->group);
 			suffix[0] = (char)('0' + (seq->group / 10)); suffix[1] = (char)('0' + (seq->group % 10)); suffix[2] = '\0';
 			if (read(ctx, suffix, &gbuf, &glen)) {
-				const char* gerr = NULL;
-				if (glen >= 8 && RdI32(gbuf, glen, 0) == STUDIO_ID_IDSQ) { d->groupBuf[seq->group] = gbuf; d->groupLen[seq->group] = glen; }
-				else { Mem_Free(gbuf); (void)gerr; }
+				/* Half-Life's own tools write these as "IDSQ", but some tools write them with the normal "IDST" id */
+				int id = glen >= 8 ? RdI32(gbuf, glen, 0) : 0;
+				if (id == STUDIO_ID_IDSQ || (id == STUDIO_ID_IDST && RdI32(gbuf, glen, 4) == STUDIO_VERSION)) {
+					d->groupBuf[seq->group] = gbuf; d->groupLen[seq->group] = glen;
+				} else {
+					Mem_Free(gbuf);
+				}
 			}
+			if (!d->groupBuf[seq->group]) d->groupMissing |= (1u << seq->group);
 		}
 		if (!d->groupBuf[seq->group]) continue; /* its file couldn't be found */
 		base = seq->animIndex;
@@ -559,7 +606,7 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 	texSize    = (float*)Mem_TryAllocCleared(numTex * 2, sizeof(float));
 	if (!m->bitmaps || !m->tex || !texSize) { err = "out of memory"; goto fail; }
 	m->numTex = numTex;
-	err = Studio_ReadTextures(&texFile, m->bitmaps, texSize);
+	err = Studio_ReadTextures(&texFile, m, texSize);
 	if (err) goto fail;
 
 	/* ---- skin table: which texture each mesh uses (the first skin family) ---- */
@@ -567,37 +614,67 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 	if (mainFile.skinIndex < 0 || !Rd_Ok(len, mainFile.skinIndex, mainFile.numSkinRef * 2)) { err = "skin data runs past the end of the file"; goto fail; }
 	for (i = 0; i < mainFile.numSkinRef; i++) skin[i] = RdI16(d->buf, len, mainFile.skinIndex + i * 2);
 
-	/* ---- the meshes: the first model of every body part ---- */
-	if (numBody < 1 || numBody > 64) { err = "model has no body parts"; goto fail; }
+	/* ---- the meshes: every model of every body part. Entity.FileBody picks which of them are drawn ---- */
+	if (numBody < 1 || numBody > MESH_MAX_BODYPARTS) { err = "model has no body parts"; goto fail; }
 	if (bodyIndex < 0 || !Rd_Ok(len, bodyIndex, numBody * STUDIO_BODY_SIZE)) { err = "body part data runs past the end of the file"; goto fail; }
 
+	totalSubs = 0;
+	for (i = 0; i < numBody; i++)
+	{
+		int n = RdI32(d->buf, len, bodyIndex + i * STUDIO_BODY_SIZE + 64);
+		if (n < 0) n = 0;
+		if (n > STUDIO_MAX_SUBMODELS) { err = "a body part has too many models"; goto fail; }
+		totalSubs += n;
+		if (totalSubs > STUDIO_MAX_TOTAL_SUBMODELS) { err = "model has too many body part models"; goto fail; }
+	}
+	m->bodyParts = (struct MeshBodyPart*)Mem_TryAllocCleared(numBody, sizeof(struct MeshBodyPart));
+	m->subNames  = (char (*)[MESH_NAME_LEN])Mem_TryAllocCleared(totalSubs > 0 ? totalSubs : 1, MESH_NAME_LEN);
+	if (!m->bodyParts || !m->subNames) { err = "out of memory"; goto fail; }
+	m->numBodyParts = numBody; m->numSubs = totalSubs;
+
+	sub = 0; runBase = 1;
 	for (i = 0; i < numBody; i++)
 	{
 		int bodyOff = bodyIndex + i * STUDIO_BODY_SIZE;
 		int numModels = RdI32(d->buf, len, bodyOff + 64), modelIndex = RdI32(d->buf, len, bodyOff + 72);
-		int modelOff, numMesh, meshIndex, numVerts, vertInfo, vertBase, numNorms, normInfo, normBase;
-		if (numModels < 1) continue;
-		modelOff = modelIndex;
-		if (modelOff < 0 || !Rd_Ok(len, modelOff, STUDIO_MODEL_SIZE)) { err = "model data runs past the end of the file"; goto fail; }
+		int fileBase  = RdI32(d->buf, len, bodyOff + 68);
+		struct MeshBodyPart* part = &m->bodyParts[i];
+		if (numModels < 0) numModels = 0;
 
-		numMesh   = RdI32(d->buf, len, modelOff + 72);  meshIndex = RdI32(d->buf, len, modelOff + 76);
-		numVerts  = RdI32(d->buf, len, modelOff + 80);  vertInfo  = RdI32(d->buf, len, modelOff + 84);  vertBase = RdI32(d->buf, len, modelOff + 88);
-		numNorms  = RdI32(d->buf, len, modelOff + 92);  normInfo  = RdI32(d->buf, len, modelOff + 96);  normBase = RdI32(d->buf, len, modelOff + 100);
+		RdStr(d->buf, len, bodyOff, part->name, MESH_NAME_LEN);
+		/* 'base' is how much one step of this part changes the body value (the product of the counts of the parts before it) */
+		part->base = fileBase >= 1 ? fileBase : runBase;
+		part->count = numModels; part->firstSub = sub;
+		runBase *= (numModels > 0 ? numModels : 1);
 
-		if (numMesh < 0 || numMesh > 1024 || numVerts < 0 || numVerts > 65535 || numNorms < 0 || numNorms > 65535) { err = "a model has an unreasonable amount of data"; goto fail; }
-		if (numMesh == 0) continue;
-		if (meshIndex < 0 || !Rd_Ok(len, meshIndex, numMesh * STUDIO_MESH_SIZE)
-			|| vertBase < 0 || !Rd_Ok(len, vertBase, numVerts * 12) || vertInfo < 0 || !Rd_Ok(len, vertInfo, numVerts)
-			|| normBase < 0 || !Rd_Ok(len, normBase, numNorms * 12) || normInfo < 0 || !Rd_Ok(len, normInfo, numNorms)) {
-			err = "vertex data runs past the end of the file"; goto fail;
-		}
-
-		for (j = 0; j < numMesh; j++)
+		for (k = 0; k < numModels; k++)
 		{
-			err = Studio_ReadMesh(&tmp, &mainFile, meshIndex + j * STUDIO_MESH_SIZE, skin, numTex, texSize,
-								numVerts, vertBase, vertInfo, numNorms, normBase, normInfo);
-			if (err) goto fail;
+			int modelOff = modelIndex + k * STUDIO_MODEL_SIZE;
+			int numMesh, meshIndex, numVerts, vertInfo, vertBase, numNorms, normInfo, normBase;
+			if (modelOff < 0 || !Rd_Ok(len, modelOff, STUDIO_MODEL_SIZE)) { err = "model data runs past the end of the file"; goto fail; }
+
+			RdStr(d->buf, len, modelOff, m->subNames[sub + k], MESH_NAME_LEN);
+			numMesh   = RdI32(d->buf, len, modelOff + 72);  meshIndex = RdI32(d->buf, len, modelOff + 76);
+			numVerts  = RdI32(d->buf, len, modelOff + 80);  vertInfo  = RdI32(d->buf, len, modelOff + 84);  vertBase = RdI32(d->buf, len, modelOff + 88);
+			numNorms  = RdI32(d->buf, len, modelOff + 92);  normInfo  = RdI32(d->buf, len, modelOff + 96);  normBase = RdI32(d->buf, len, modelOff + 100);
+
+			if (numMesh < 0 || numMesh > 1024 || numVerts < 0 || numVerts > 65535 || numNorms < 0 || numNorms > 65535) { err = "a model has an unreasonable amount of data"; goto fail; }
+			if (numMesh == 0) continue; /* e.g. the empty "blank" choice of an optional part */
+			if (meshIndex < 0 || !Rd_Ok(len, meshIndex, numMesh * STUDIO_MESH_SIZE)
+				|| vertBase < 0 || !Rd_Ok(len, vertBase, numVerts * 12) || vertInfo < 0 || !Rd_Ok(len, vertInfo, numVerts)
+				|| normBase < 0 || !Rd_Ok(len, normBase, numNorms * 12) || normInfo < 0 || !Rd_Ok(len, normInfo, numNorms)) {
+				err = "vertex data runs past the end of the file"; goto fail;
+			}
+
+			tmp.curPart = i; tmp.curSub = k;
+			for (j = 0; j < numMesh; j++)
+			{
+				err = Studio_ReadMesh(&tmp, &mainFile, meshIndex + j * STUDIO_MESH_SIZE, skin, numTex, texSize,
+									numVerts, vertBase, vertInfo, numNorms, normBase, normInfo);
+				if (err) goto fail;
+			}
 		}
+		sub += numModels;
 	}
 	if (tmp.count == 0) { err = "model has no triangles"; goto fail; }
 
@@ -610,45 +687,55 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 		}
 	}
 
-	/* ---- sort the quads by texture into the final arrays ---- */
-	counts = (int*)Mem_TryAllocCleared(numTex, sizeof(int));
+	/* ---- sort the quads by sub model and then by texture into the final arrays ---- */
+	/* (one slot per sub model and texture; counts, then where each slot starts, then how many are filled in so far) */
+	numSlots = totalSubs * numTex;
+	counts   = (int*)Mem_TryAllocCleared(numSlots * 3, sizeof(int));
 	m->verts = (struct MeshVertex*)Mem_TryAlloc(tmp.count * 4, sizeof(struct MeshVertex));
 	if (!counts || !m->verts) { err = "out of memory"; goto fail; }
-	for (i = 0; i < tmp.count; i++) counts[tmp.quads[i].tex]++;
+	fill = counts + numSlots; first = counts + numSlots * 2;
+
+	for (i = 0; i < tmp.count; i++)
+	{
+		const struct TmpQuad* q = &tmp.quads[i];
+		counts[(m->bodyParts[q->part].firstSub + q->sub) * numTex + q->tex]++;
+	}
 
 	{
-		int nb = 0, pos = 0, tex;
-		int* fill = (int*)Mem_TryAllocCleared(numTex, sizeof(int));
-		int* first = (int*)Mem_TryAllocCleared(numTex, sizeof(int));
-		if (!fill || !first) { if (fill) Mem_Free(fill); if (first) Mem_Free(first); err = "out of memory"; goto fail; }
-
+		int nb = 0, pos = 0, g, tex;
 		/* each batch has at most 16000 quads, so it fits the game's quad index buffer */
-		for (tex = 0; tex < numTex; tex++) { if (counts[tex]) nb += (counts[tex] + 15999) / 16000; }
-		m->batches = (struct MeshBatch*)Mem_TryAllocCleared(nb, sizeof(struct MeshBatch));
-		if (!m->batches) { Mem_Free(fill); Mem_Free(first); err = "out of memory"; goto fail; }
+		for (i = 0; i < numSlots; i++) { if (counts[i]) nb += (counts[i] + 15999) / 16000; }
+		m->batches = (struct MeshBatch*)Mem_TryAllocCleared(nb > 0 ? nb : 1, sizeof(struct MeshBatch));
+		if (!m->batches) { err = "out of memory"; goto fail; }
 
-		for (tex = 0; tex < numTex; tex++)
+		for (i = 0; i < numBody; i++)
 		{
-			int left = counts[tex];
-			first[tex] = pos;
-			while (left > 0)
+			for (k = 0; k < m->bodyParts[i].count; k++)
 			{
-				int n = left > 16000 ? 16000 : left;
-				m->batches[m->numBatches].texture   = tex;
-				m->batches[m->numBatches].firstVert = pos;
-				m->batches[m->numBatches].numVerts  = n * 4;
-				m->numBatches++;
-				pos += n * 4; left -= n;
+				g = m->bodyParts[i].firstSub + k;
+				for (tex = 0; tex < numTex; tex++)
+				{
+					int left = counts[g * numTex + tex];
+					first[g * numTex + tex] = pos;
+					while (left > 0)
+					{
+						int n = left > 16000 ? 16000 : left;
+						struct MeshBatch* batch = &m->batches[m->numBatches++];
+						batch->texture = tex; batch->firstVert = pos; batch->numVerts = n * 4;
+						batch->bodyPart = (short)i; batch->subModel = (short)k;
+						pos += n * 4; left -= n;
+					}
+				}
 			}
 		}
 		for (i = 0; i < tmp.count; i++)
 		{
-			int tex2 = tmp.quads[i].tex;
-			Mem_Copy(&m->verts[first[tex2] + fill[tex2] * 4], tmp.quads[i].v, 4 * sizeof(struct MeshVertex));
-			fill[tex2]++;
+			const struct TmpQuad* q = &tmp.quads[i];
+			int slot = (m->bodyParts[q->part].firstSub + q->sub) * numTex + q->tex;
+			Mem_Copy(&m->verts[first[slot] + fill[slot] * 4], q->v, 4 * sizeof(struct MeshVertex));
+			fill[slot]++;
 		}
 		m->numVerts = tmp.count * 4;
-		Mem_Free(fill); Mem_Free(first);
 	}
 
 	/* Half-Life's coordinates: x forward, y left, z up, 40 units per block. ClassiCube's: -z forward, x right, y up */

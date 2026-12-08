@@ -129,6 +129,156 @@ static void Mesh_PickAnim(struct MeshModel* m, struct Entity* e, int* anim, doub
 
 
 /*########################################################################################################################*
+*------------------------------------------------------Body parts and colours---------------------------------------------*
+*#########################################################################################################################*/
+cc_bool MeshModel_BodyShows(const struct MeshModel* m, int body, int bodyPart, int subModel) {
+	const struct MeshBodyPart* part;
+	if (!m->numBodyParts || bodyPart < 0 || bodyPart >= m->numBodyParts) return true;
+
+	part = &m->bodyParts[bodyPart];
+	if (part->count < 1 || part->base < 1) return true;
+	if (body < 0) body = 0;
+	/* the same maths as Half-Life's SetBodygroup/GetBodygroup */
+	return (body / part->base) % part->count == subModel;
+}
+
+cc_bool MeshModel_AddRemap(struct MeshModel* m, int tex, const cc_uint8* indices, int w, int h, const cc_uint8* palette768, cc_bool masked,
+							int topStart, int topEnd, int botStart, int botEnd) {
+	struct MeshRemap* r;
+	cc_uint8* copy;
+	if (tex < 0 || tex >= m->numTex || w < 1 || h < 1) return false;
+
+	if (!m->remaps) {
+		m->remaps = (struct MeshRemap*)Mem_TryAllocCleared(m->numTex, sizeof(struct MeshRemap));
+		if (!m->remaps) return false;
+	}
+	r = &m->remaps[tex];
+	if (r->indices) return true; /* already done */
+
+	copy = (cc_uint8*)Mem_TryAlloc(w * h, 1);
+	if (!copy) return false;
+	Mem_Copy(copy, indices, w * h);
+	Mem_Copy(r->pal, palette768, 768);
+
+	r->indices = copy; r->w = w; r->h = h; r->masked = masked;
+	r->topStart = topStart; r->topEnd = topEnd; r->botStart = botStart; r->botEnd = botEnd;
+	m->numRemaps++;
+	return true;
+}
+
+/* Replaces the hue of palette entries start..end (keeping each entry's saturation and brightness), like the engine does */
+/*  for player models. hue is 0-255, the range the 'topcolor' and 'bottomcolor' settings use, covering the whole colour wheel. */
+static void Mesh_HueReplace(cc_uint8* pal, int hue, int start, int end) {
+	float h = (hue & 255) * (6.0f / 256.0f);
+	int i, sector = (int)h;
+	float f = h - (float)sector;
+
+	for (i = start; i <= end && i < 256; i++)
+	{
+		float r = pal[i * 3] / 255.0f, g = pal[i * 3 + 1] / 255.0f, b = pal[i * 3 + 2] / 255.0f;
+		float mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+		float mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+		float v = mx, s = mx > 0.0f ? (mx - mn) / mx : 0.0f;
+		float p = v * (1.0f - s), q = v * (1.0f - s * f), t = v * (1.0f - s * (1.0f - f));
+
+		switch (sector)
+		{
+		case 0:  r = v; g = t; b = p; break;
+		case 1:  r = q; g = v; b = p; break;
+		case 2:  r = p; g = v; b = t; break;
+		case 3:  r = p; g = q; b = v; break;
+		case 4:  r = t; g = p; b = v; break;
+		default: r = v; g = p; b = q; break;
+		}
+		pal[i * 3]     = (cc_uint8)(r * 255.0f + 0.5f);
+		pal[i * 3 + 1] = (cc_uint8)(g * 255.0f + 0.5f);
+		pal[i * 3 + 2] = (cc_uint8)(b * 255.0f + 0.5f);
+	}
+}
+
+static void Mesh_BuildRemapBitmap(const struct MeshRemap* r, int top, int bottom, struct Bitmap* dst) {
+	cc_uint8 pal[768];
+	BitmapCol* px = dst->scan0;
+	int x, y;
+
+	Mem_Copy(pal, r->pal, sizeof(pal));
+	Mesh_HueReplace(pal, top,    r->topStart, r->topEnd);
+	Mesh_HueReplace(pal, bottom, r->botStart, r->botEnd);
+
+	for (y = 0; y < r->h && y < dst->height; y++)
+	{
+		for (x = 0; x < r->w && x < dst->width; x++)
+		{
+			int c = r->indices[y * r->w + x];
+			int a = (r->masked && c == 255) ? 0 : 255;
+			px[y * dst->width + x] = BitmapCol_Make((cc_uint32)pal[c * 3], (cc_uint32)pal[c * 3 + 1], (cc_uint32)pal[c * 3 + 2], (cc_uint32)a);
+		}
+	}
+}
+
+static void Mesh_VariantCreateTextures(struct MeshModel* m, struct MeshVariant* v) {
+	int i;
+	for (i = 0; i < m->numTex; i++)
+	{
+		if (v->tex[i] || !v->bitmaps[i].scan0) continue;
+		v->tex[i] = Gfx_CreateTexture(&v->bitmaps[i], TEXTURE_FLAG_MANAGED, false);
+	}
+}
+
+static void Mesh_VariantFree(struct MeshModel* m, struct MeshVariant* v) {
+	int i;
+	if (v->tex) {
+		for (i = 0; i < m->numTex; i++) Gfx_DeleteTexture(&v->tex[i]);
+		Mem_Free(v->tex);
+	}
+	if (v->bitmaps) {
+		for (i = 0; i < m->numTex; i++) { if (v->bitmaps[i].scan0) Mem_Free(v->bitmaps[i].scan0); }
+		Mem_Free(v->bitmaps);
+	}
+	Mem_Set(v, 0, sizeof(struct MeshVariant));
+}
+
+/* Finds (or makes) the textures for a pair of colours. Returns NULL if that's not possible */
+static struct MeshVariant* Mesh_GetVariant(struct MeshModel* m, int top, int bottom) {
+	struct MeshVariant* v = NULL;
+	int i, t;
+
+	for (i = 0; i < MESH_MAX_VARIANTS; i++)
+	{
+		if (m->variants[i].used && m->variants[i].top == top && m->variants[i].bottom == bottom) return &m->variants[i];
+	}
+	for (i = 0; i < MESH_MAX_VARIANTS; i++)
+	{
+		if (!m->variants[i].used) { v = &m->variants[i]; break; }
+	}
+	if (!v) { /* all used: replace one. Textures are only recreated when the colours change, so this is rare */
+		v = &m->variants[m->nextVariant];
+		m->nextVariant = (m->nextVariant + 1) % MESH_MAX_VARIANTS;
+		Mesh_VariantFree(m, v);
+	}
+
+	v->bitmaps = (struct Bitmap*)Mem_TryAllocCleared(m->numTex, sizeof(struct Bitmap));
+	v->tex     = (GfxResourceID*)Mem_TryAllocCleared(m->numTex, sizeof(GfxResourceID));
+	if (!v->bitmaps || !v->tex) { Mesh_VariantFree(m, v); return NULL; }
+
+	for (t = 0; t < m->numTex; t++)
+	{
+		const struct MeshRemap* r = &m->remaps[t];
+		struct Bitmap* bmp = &v->bitmaps[t];
+		if (!r->indices) continue;
+
+		bmp->width = m->bitmaps[t].width; bmp->height = m->bitmaps[t].height;
+		bmp->scan0 = (BitmapCol*)Mem_TryAllocCleared(bmp->width * bmp->height, BITMAPCOLOR_SIZE);
+		if (!bmp->scan0) { Mesh_VariantFree(m, v); return NULL; }
+		Mesh_BuildRemapBitmap(r, top, bottom, bmp);
+	}
+	v->used = true; v->top = top; v->bottom = bottom;
+	Mesh_VariantCreateTextures(m, v);
+	return v;
+}
+
+
+/*########################################################################################################################*
 *---------------------------------------------------------------Drawing---------------------------------------------------*
 *#########################################################################################################################*/
 static GfxResourceID mesh_vb;
@@ -188,6 +338,8 @@ static void MeshModel_Draw(struct Entity* e) {
 	float mats[MESH_MAX_BONES * 12];
 	struct VertexTextured* dst;
 	PackedCol base = Models.Cols[0];
+	struct MeshVariant* variant = NULL;
+	GfxResourceID texID;
 	int anim, b, i, maxBatch = 0;
 	double time;
 
@@ -197,10 +349,12 @@ static void MeshModel_Draw(struct Entity* e) {
 
 	Mesh_PickAnim(m, e, &anim, &time);
 	m->EvalBones(m, anim, time, mats);
+	if (e->FileColors && m->numRemaps) variant = Mesh_GetVariant(m, e->FileTopColor, e->FileBottomColor);
 
 	for (b = 0; b < m->numBatches; b++)
 	{
 		const struct MeshBatch* batch = &m->batches[b];
+		if (!MeshModel_BodyShows(m, e->FileBody, batch->bodyPart, batch->subModel)) continue;
 		dst = mesh_scratch;
 
 		for (i = 0; i < batch->numVerts; i++, dst++)
@@ -222,7 +376,9 @@ static void MeshModel_Draw(struct Entity* e) {
 			dst->U = v->u; dst->V = v->v;
 		}
 
-		if (m->tex[batch->texture]) Gfx_BindTexture(m->tex[batch->texture]);
+		texID = m->tex[batch->texture];
+		if (variant && variant->tex[batch->texture]) texID = variant->tex[batch->texture];
+		if (texID) Gfx_BindTexture(texID);
 		Gfx_SetDynamicVbData(mesh_vb, mesh_scratch, batch->numVerts);
 		Gfx_DrawVb_IndexedTris(batch->numVerts);
 	}
@@ -273,33 +429,50 @@ static void Mesh_CreateTextures(struct MeshModel* m) {
 }
 
 void MeshModel_ContextLost(struct MeshModel* m) {
-	int i;
+	int i, v;
 	for (i = 0; i < m->numTex; i++) Gfx_DeleteTexture(&m->tex[i]);
+	for (v = 0; v < MESH_MAX_VARIANTS; v++)
+	{
+		if (!m->variants[v].used) continue;
+		for (i = 0; i < m->numTex; i++) Gfx_DeleteTexture(&m->variants[v].tex[i]);
+	}
 }
 void MeshModel_ContextRecreated(struct MeshModel* m) {
+	int v;
 	Mesh_CreateTextures(m);
+	for (v = 0; v < MESH_MAX_VARIANTS; v++)
+	{
+		if (m->variants[v].used) Mesh_VariantCreateTextures(m, &m->variants[v]);
+	}
 }
 
 /* Skins the whole model in the pose it's in with no animation, to measure it */
 static void Mesh_Measure(struct MeshModel* m, float* mn, float* mx) {
 	float mats[MESH_MAX_BONES * 12];
-	int i;
+	int i, b, count = 0;
 	m->EvalBones(m, m->idleAnim, 0.0, mats);
 
 	mn[0] = mn[1] = mn[2] =  1e30f;
 	mx[0] = mx[1] = mx[2] = -1e30f;
-	for (i = 0; i < m->numVerts; i++)
+	for (b = 0; b < m->numBatches; b++)
 	{
-		float p[3], n[3];
-		Mesh_SkinVertex(m, mats, &m->verts[i], &p[0], &p[1], &p[2], &n[0], &n[1], &n[2]);
-		if (p[0] < mn[0]) { mn[0] = p[0]; }
-		if (p[0] > mx[0]) { mx[0] = p[0]; }
-		if (p[1] < mn[1]) { mn[1] = p[1]; }
-		if (p[1] > mx[1]) { mx[1] = p[1]; }
-		if (p[2] < mn[2]) { mn[2] = p[2]; }
-		if (p[2] > mx[2]) { mx[2] = p[2]; }
+		const struct MeshBatch* batch = &m->batches[b];
+		/* measured with the default body, as that's what is drawn at first */
+		if (!MeshModel_BodyShows(m, 0, batch->bodyPart, batch->subModel)) continue;
+
+		for (i = 0; i < batch->numVerts; i++, count++)
+		{
+			float p[3], n[3];
+			Mesh_SkinVertex(m, mats, &m->verts[batch->firstVert + i], &p[0], &p[1], &p[2], &n[0], &n[1], &n[2]);
+			if (p[0] < mn[0]) { mn[0] = p[0]; }
+			if (p[0] > mx[0]) { mx[0] = p[0]; }
+			if (p[1] < mn[1]) { mn[1] = p[1]; }
+			if (p[1] > mx[1]) { mx[1] = p[1]; }
+			if (p[2] < mn[2]) { mn[2] = p[2]; }
+			if (p[2] > mx[2]) { mx[2] = p[2]; }
+		}
 	}
-	if (!m->numVerts) { mn[0] = mn[1] = mn[2] = 0; mx[0] = mx[1] = mx[2] = 0; }
+	if (!count) { mn[0] = mn[1] = mn[2] = 0; mx[0] = mx[1] = mx[2] = 0; }
 }
 
 void MeshModel_Finish(struct MeshModel* m) {
@@ -351,6 +524,16 @@ void MeshModel_Free(struct MeshModel* m) {
 		Gfx_DeleteTexture(&m->tex[i]);
 		if (m->bitmaps[i].scan0) Mem_Free(m->bitmaps[i].scan0);
 	}
+	for (i = 0; i < MESH_MAX_VARIANTS; i++)
+	{
+		if (m->variants[i].used) Mesh_VariantFree(m, &m->variants[i]);
+	}
+	if (m->remaps) {
+		for (i = 0; i < m->numTex; i++) { if (m->remaps[i].indices) Mem_Free(m->remaps[i].indices); }
+		Mem_Free(m->remaps);
+	}
+	if (m->bodyParts) Mem_Free(m->bodyParts);
+	if (m->subNames)  Mem_Free(m->subNames);
 	if (m->FreeData) m->FreeData(m);
 	if (m->verts)    Mem_Free(m->verts);
 	if (m->batches)  Mem_Free(m->batches);

@@ -27,6 +27,12 @@ cc_bool ModelFile_NameOfListed(int n, cc_string* name);
 cc_bool ModelFile_ParseArg(const cc_string* arg, cc_string* file, cc_bool* reload);
 /* /client modelanim and /client fakeplayer anim. arg: auto, off, list, or an animation's name or number */
 void ModelFile_AnimCommand(struct Entity* e, const cc_string* arg);
+/* /client modelbody and /client fakeplayer body. arg: nothing or list, a body number, "<part> <model>" or reset */
+/* Picks which model of each body part is drawn (heads, weapons, helmets...), the way Half-Life's "body" setting does */
+void ModelFile_BodyCommand(struct Entity* e, const cc_string* arg);
+/* /client modelcolor and /client fakeplayer color. arg: "<top> <bottom>", "top <n>", "bottom <n>", or off */
+/* Changes the colours of the upper and lower body of player models (textures named DM_Base or Remap...) */
+void ModelFile_ColorCommand(struct Entity* e, const cc_string* arg);
 
 CC_END_HEADER
 #endif

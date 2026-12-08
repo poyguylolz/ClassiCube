@@ -15,6 +15,7 @@ CC_BEGIN_HEADER
 
 #define MESH_MAX_BONES 128
 #define MESH_NAME_LEN  48
+#define MESH_MAX_BODYPARTS 64
 
 struct MeshVertex {
 	float x, y, z;     /* position in the space of its bone */
@@ -22,8 +23,26 @@ struct MeshVertex {
 	float u, v;        /* texture coordinates, 0 to 1 */
 	short bone, nbone; /* bone that moves the vertex / the normal */
 };
-/* The quads (4 vertices each) that use one texture */
-struct MeshBatch { int texture, firstVert, numVerts; };
+/* The quads (4 vertices each) that use one texture. bodyPart/subModel say which 'body' choice the quads belong to */
+/*  (always 0 and 0 for models without bodygroups, which are always drawn) */
+struct MeshBatch { int texture, firstVert, numVerts; short bodyPart, subModel; };
+
+/* A bodygroup (Half-Life "body part"), e.g. "head" with several alternative heads. Entity.FileBody selects one sub model */
+/*  of every part: selected = (body / base) % count */
+struct MeshBodyPart { char name[MESH_NAME_LEN]; int base, count, firstSub; };
+
+/* A texture whose palette colours can be replaced (Half-Life player models: the top/bottom colours). */
+/* Palette entries topStart..topEnd and botStart..botEnd get the chosen hues */
+struct MeshRemap {
+	cc_uint8* indices; /* w * h palette indices, NULL if the texture can't be remapped */
+	cc_uint8 pal[768];
+	int w, h;
+	cc_bool masked;    /* the last palette entry is see through */
+	int topStart, topEnd, botStart, botEnd;
+};
+#define MESH_MAX_VARIANTS 8
+/* The textures of a model with one particular pair of colours, made when first needed */
+struct MeshVariant { cc_bool used; int top, bottom; struct Bitmap* bitmaps; GfxResourceID* tex; };
 
 struct MeshModel {
 	struct Model model; /* NOTE: must be the first field */
@@ -35,6 +54,12 @@ struct MeshModel {
 
 	/* the textures are kept as bitmaps so they can be recreated after the graphics context is lost */
 	struct Bitmap* bitmaps; GfxResourceID* tex; int numTex;
+
+	/* optional: bodygroups, and textures that can have their colours changed */
+	struct MeshBodyPart* bodyParts; int numBodyParts;
+	char (*subNames)[MESH_NAME_LEN]; int numSubs;
+	struct MeshRemap* remaps; int numRemaps; /* remaps has numTex entries when numRemaps > 0 */
+	struct MeshVariant variants[MESH_MAX_VARIANTS]; int nextVariant;
 
 	int numBones;
 	char (*animNames)[MESH_NAME_LEN]; int numAnims;
@@ -64,6 +89,12 @@ void MeshModel_Free(struct MeshModel* m);
 void MeshModel_ContextLost(struct MeshModel* m);
 void MeshModel_ContextRecreated(struct MeshModel* m);
 void MeshModel_FreeSharedBuffers(void);
+
+/* Makes texture 'tex' remappable. Copies indices/palette. Returns false if out of memory */
+cc_bool MeshModel_AddRemap(struct MeshModel* m, int tex, const cc_uint8* indices, int w, int h, const cc_uint8* palette768, cc_bool masked,
+							int topStart, int topEnd, int botStart, int botEnd);
+/* Whether a body value selects the given sub model of the given body part (always true for models without bodygroups) */
+cc_bool MeshModel_BodyShows(const struct MeshModel* m, int body, int bodyPart, int subModel);
 
 /* Finds an animation by (part of) its name, ignoring case. -1 if none */
 int MeshModel_FindAnim(const struct MeshModel* m, const char* name);
