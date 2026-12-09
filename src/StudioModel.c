@@ -311,7 +311,7 @@ static cc_bool Tmp_Add(struct TmpMesh* t, const struct TmpQuad* q) {
 struct StudioFile {
 	const cc_uint8* b; int len;
 	int numTextures, textureIndex;
-	int skinIndex, numSkinRef;
+	int skinIndex, numSkinRef, numSkinFamilies;
 };
 
 struct StudioCorner { int vert, norm; float s, t; };
@@ -495,6 +495,7 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 	int totalSubs, sub, runBase, numSlots;
 	int *fill, *first;
 	int skin[256];
+	const cc_uint8* skinBuf; int skinLen;
 	float* texSize = NULL;
 	int* counts = NULL;
 	float eyeZ;
@@ -595,6 +596,8 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 		if (read(ctx, "T", &texBuf, &texLen) && texLen >= STUDIO_HDR_SIZE && RdI32(texBuf, texLen, 0) == STUDIO_ID_IDST) {
 			texFile.b = texBuf; texFile.len = texLen;
 			texFile.numTextures = RdI32(texBuf, texLen, 180); texFile.textureIndex = RdI32(texBuf, texLen, 184);
+			texFile.numSkinRef  = RdI32(texBuf, texLen, 192); texFile.skinIndex = RdI32(texBuf, texLen, 200);
+			texFile.numSkinFamilies = RdI32(texBuf, texLen, 196);
 		}
 	}
 	numTex = texFile.numTextures;
@@ -610,9 +613,16 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 	if (err) goto fail;
 
 	/* ---- skin table: which texture each mesh uses (the first skin family) ---- */
+	/* GoldSrc keeps the skin table in the same file as the textures, so with an external "<model>T.mdl" it's in that file */
+	/*  and the main file's table is empty. If the texture file has none, fall back to the main file's. */
+	skinBuf = d->buf; skinLen = len;
+	if (texFile.b != mainFile.b && texFile.numSkinRef >= 1 && texFile.numSkinFamilies >= 1) {
+		skinBuf = texFile.b; skinLen = texFile.len;
+		mainFile.numSkinRef = texFile.numSkinRef; mainFile.skinIndex = texFile.skinIndex; numSkinFamilies = texFile.numSkinFamilies;
+	}
 	if (mainFile.numSkinRef < 1 || mainFile.numSkinRef > 256 || numSkinFamilies < 1) { err = "model has no skin information"; goto fail; }
-	if (mainFile.skinIndex < 0 || !Rd_Ok(len, mainFile.skinIndex, mainFile.numSkinRef * 2)) { err = "skin data runs past the end of the file"; goto fail; }
-	for (i = 0; i < mainFile.numSkinRef; i++) skin[i] = RdI16(d->buf, len, mainFile.skinIndex + i * 2);
+	if (mainFile.skinIndex < 0 || !Rd_Ok(skinLen, mainFile.skinIndex, mainFile.numSkinRef * 2)) { err = "skin data runs past the end of the file"; goto fail; }
+	for (i = 0; i < mainFile.numSkinRef; i++) skin[i] = RdI16(skinBuf, skinLen, mainFile.skinIndex + i * 2);
 
 	/* ---- the meshes: every model of every body part. Entity.FileBody picks which of them are drawn ---- */
 	if (numBody < 1 || numBody > MESH_MAX_BODYPARTS) { err = "model has no body parts"; goto fail; }
