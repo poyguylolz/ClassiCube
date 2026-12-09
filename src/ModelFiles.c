@@ -631,6 +631,18 @@ static struct FileModel* MF_Alloc(void) {
 	return &mf_list[i];
 }
 
+/* The models of guns that player models have been told to hold (see ModelFile_GunCommand), by MeshGun index. They aren't */
+/*  registered as models, they're only drawn by the player that holds them */
+static struct MeshModel* mf_guns[MESH_NUM_GUNS];
+static struct MeshModel* MF_GunLookup(int gun) { return (gun >= 0 && gun < MESH_NUM_GUNS) ? mf_guns[gun] : NULL; }
+static void MF_FreeGuns(void) {
+	int i;
+	for (i = 0; i < MESH_NUM_GUNS; i++)
+	{
+		if (mf_guns[i]) { MeshModel_Free(mf_guns[i]); mf_guns[i] = NULL; }
+	}
+}
+
 static void MF_ContextLost(void* obj) {
 	int i;
 	for (i = 0; i < MF_MAX; i++)
@@ -639,6 +651,7 @@ static void MF_ContextLost(void* obj) {
 		if (mf_list[i].cm)   Gfx_DeleteTexture(&mf_list[i].tex.texID);
 		if (mf_list[i].mesh) MeshModel_ContextLost(mf_list[i].mesh);
 	}
+	for (i = 0; i < MESH_NUM_GUNS; i++) { if (mf_guns[i]) MeshModel_ContextLost(mf_guns[i]); }
 	MeshModel_FreeSharedBuffers();
 }
 static void MF_ContextRecreated(void* obj) {
@@ -651,12 +664,14 @@ static void MF_ContextRecreated(void* obj) {
 		}
 		if (mf_list[i].mesh) MeshModel_ContextRecreated(mf_list[i].mesh);
 	}
+	for (i = 0; i < MESH_NUM_GUNS; i++) { if (mf_guns[i]) MeshModel_ContextRecreated(mf_guns[i]); }
 }
 
 void ModelFiles_Init(void) {
 	if (mf_eventsAdded) return;
 	Event_Register_(&GfxEvents.ContextLost,      NULL, MF_ContextLost);
 	Event_Register_(&GfxEvents.ContextRecreated, NULL, MF_ContextRecreated);
+	MeshModel_GunLookup = MF_GunLookup;
 	mf_eventsAdded = true;
 }
 void ModelFiles_Free(void) {
@@ -667,6 +682,8 @@ void ModelFiles_Free(void) {
 		mf_eventsAdded = false;
 	}
 	for (i = 0; i < MF_MAX; i++) { if (mf_list[i].used) MF_Release(&mf_list[i]); }
+	MF_FreeGuns();
+	MeshModel_GunLookup = NULL;
 	MeshModel_FreeSharedBuffers();
 }
 
@@ -949,7 +966,8 @@ static void BBM_Sample(const struct BBChan* c, float t, const float* def, float*
 
 /* A bone's matrix: scale, rotate (the group's rotation plus the animation's) and move around the group's pivot, */
 /*  and then everything the bone's parents do to it too */
-static void BBM_EvalBones(struct MeshModel* m, int anim, double time, float* mats) {
+static void BBM_EvalBones(struct MeshModel* m, const struct MeshPose* pose, float* mats) {
+	int anim = pose->anim; double time = pose->time;
 	struct BBData* d = (struct BBData*)m->data;
 	const struct BBAnim* a = (anim >= 0 && anim < d->numAnims) ? &d->anims[anim] : NULL;
 	float t = 0.0f;
@@ -1760,4 +1778,129 @@ void ModelFile_ColorCommand(struct Entity* e, const cc_string* arg) {
 
 	e->FileColors = true; e->FileTopColor = (cc_uint8)top; e->FileBottomColor = (cc_uint8)bottom;
 	Chat_Add2("&e/client: &fTop colour &a%i&f, bottom colour &a%i&f.", &top, &bottom);
+}
+
+
+/*########################################################################################################################*
+*----------------------------------------------------------------Guns-----------------------------------------------------*
+*#########################################################################################################################*/
+/* Reads dir + name, finding the file whatever its case is. 'path' (which has to have a buffer) gets the path that was read */
+static cc_bool MF_ReadCI(const cc_string* dir, const char* name, cc_string* path, char** data, int* len) {
+	struct MF_Lookup look;
+	cc_string want = String_FromReadonly(name), dirOnly;
+	cc_string found;
+
+	{
+		cc_string tmp; char tmpBuf[FILENAME_SIZE];
+		String_InitArray(tmp, tmpBuf);
+		String_AppendString(&tmp, dir);
+		String_AppendString(&tmp, &want);
+		if (BB_TryRead(&tmp, data, len)) { String_Copy(path, &tmp); return true; }
+	}
+
+	Mem_Set(&look, 0, sizeof(look));
+	look.want = want;
+	dirOnly = dir->length > 1 ? String_UNSAFE_Substring(dir, 0, dir->length - 1) : String_FromReadonly(".");
+	if (Directory_Enum(&dirOnly, &look, MF_LookupCallback) || !look.foundLen) return false;
+
+	{
+		cc_string tmp; char tmpBuf[FILENAME_SIZE];
+		String_InitArray(tmp, tmpBuf);
+		String_AppendString(&tmp, dir);
+		found = String_Init(look.found, look.foundLen, look.foundLen);
+		String_AppendString(&tmp, &found);
+		if (!BB_TryRead(&tmp, data, len)) return false;
+		String_Copy(path, &tmp);
+	}
+	return true;
+}
+
+/* Loads the model of a gun, if it isn't already. Looks in the folder of the player model, then in the models folder. */
+/*  Returns an error message, or NULL when the gun is loaded */
+static const char* MF_LoadGun(int gun, const cc_string* playerPath, char* foundFile) {
+	static const cc_string modelsDir = String_FromConst(BB_MODELS_DIR "/");
+	const struct MeshGun* g = MeshGun_Get(gun);
+	cc_string dirs[2], path;
+	char pathBuf[FILENAME_SIZE];
+	char* data; int len, d, f, slash;
+	struct MeshModel* m;
+	const char* err;
+
+	if (!g) return "no such gun";
+	if (mf_guns[gun]) return NULL;
+	MeshModel_GunLookup = MF_GunLookup;
+	String_InitArray(path, pathBuf);
+
+	slash   = max(String_LastIndexOf(playerPath, '/'), String_LastIndexOf(playerPath, '\\'));
+	dirs[0] = slash >= 0 ? String_UNSAFE_Substring(playerPath, 0, slash + 1) : modelsDir;
+	dirs[1] = modelsDir;
+
+	for (d = 0; d < 2; d++)
+	{
+		for (f = 0; f < 2; f++)
+		{
+			const char* file = f == 0 ? g->file : g->file2;
+			if (!file) continue;
+			if (!MF_ReadCI(&dirs[d], file, &path, &data, &len)) continue;
+
+			err = StudioModel_Load((const cc_uint8*)data, len, MF_ReadExternal, &path, "gun", &m);
+			Mem_Free(data);
+			if (err) return err;
+			mf_guns[gun] = m;
+			String_CopyToRaw(foundFile, FILENAME_SIZE, &path);
+			return NULL;
+		}
+	}
+	return "not found";
+}
+
+void ModelFile_GunCommand(struct Entity* e, const cc_string* arg) {
+	struct FileModel* f = MF_FindByModel(e->Model);
+	struct MeshModel* m = f ? f->mesh : NULL;
+	cc_string line; char lineBuf[STRING_SIZE * 2];
+	cc_string path;
+	const struct MeshGun* g;
+	char fileBuf[FILENAME_SIZE]; const char* err;
+	int i, gun;
+
+	if (!m || !m->boneNames) { Chat_AddRaw("&e/client: &fThis only works with a model loaded from a Half-Life .mdl file."); return; }
+
+	if (!arg->length || String_CaselessEqualsConst(arg, "list")) {
+		String_InitArray(line, lineBuf);
+		String_AppendConst(&line, "&e/client: &fGuns: &a");
+		for (i = 0; i < MESH_NUM_GUNS; i++)
+		{
+			const char* names = MeshGun_Get(i)->names; int n = 0;
+			while (names[n] && names[n] != ' ') n++;
+			if (i) String_AppendConst(&line, "&f, &a");
+			{ cc_string word = String_Init((char*)names, n, n); String_AppendString(&line, &word); }
+		}
+		Chat_AddOf(&line, MSG_TYPE_NORMAL);
+		Chat_AddRaw("&e/client: &fUse &a/client modelgun <name>&f, or &anone&f. (Aiming animations need a deathmatch player model.)");
+		return;
+	}
+	if (String_CaselessEqualsConst(arg, "none") || String_CaselessEqualsConst(arg, "off") || String_CaselessEqualsConst(arg, "reset")) {
+		e->FileGun = 0;
+		Chat_AddRaw("&e/client: &fNo gun held.");
+		return;
+	}
+
+	gun = MeshGun_Find(arg);
+	if (gun < 0) { Chat_AddRaw("&e/client: &cNo gun with that name. &a/client modelgun list&c shows them."); return; }
+	g = MeshGun_Get(gun);
+	e->FileGun = (cc_uint8)(gun + 1);
+
+	path = f ? String_FromReadonly(f->desc) : String_FromReadonly("");
+	err = MF_LoadGun(gun, &path, fileBuf);
+	if (err) {
+		cc_string what = String_FromReadonly(g->file);
+		Chat_Add2("&e/client: &fHolding &a%c&f, but its model &c%s&f couldn't be loaded: ", g->anim, &what);
+		Chat_AddRaw(err);
+	} else {
+		cc_string shown = String_FromReadonly(fileBuf);
+		Chat_Add2("&e/client: &fHolding &a%c&f (&7%s&f).", g->anim, &shown);
+	}
+	if (m->gunAim[gun] < 0) {
+		Chat_Add1("&e/client: &7This model has no &fref_aim_%c&7 animation, so its arms won't change.", g->anim);
+	}
 }

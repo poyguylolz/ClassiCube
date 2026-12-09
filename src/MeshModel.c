@@ -28,6 +28,18 @@ void MeshMat_Mul(float* out, const float* a, const float* b) {
 	Mem_Copy(out, r, sizeof(r));
 }
 
+void MeshMat_InvertRigid(float* out, const float* a) {
+	float r[12];
+	/* the rotation part is inverted by turning it around its diagonal, and the translation is then moved back through it */
+	r[0] = a[0]; r[1] = a[4]; r[2]  = a[8];
+	r[4] = a[1]; r[5] = a[5]; r[6]  = a[9];
+	r[8] = a[2]; r[9] = a[6]; r[10] = a[10];
+	r[3]  = -(r[0] * a[3] + r[1] * a[7] + r[2]  * a[11]);
+	r[7]  = -(r[4] * a[3] + r[5] * a[7] + r[6]  * a[11]);
+	r[11] = -(r[8] * a[3] + r[9] * a[7] + r[10] * a[11]);
+	Mem_Copy(out, r, sizeof(r));
+}
+
 void MeshMat_FromEuler(float* m, float xDeg, float yDeg, float zDeg) {
 	float cx = Math_CosF(xDeg * MATH_DEG2RAD), sx = Math_SinF(xDeg * MATH_DEG2RAD);
 	float cy = Math_CosF(yDeg * MATH_DEG2RAD), sy = Math_SinF(yDeg * MATH_DEG2RAD);
@@ -81,6 +93,52 @@ static cc_bool Mesh_NameIs(const char* a, const char* b) {
 	return true;
 }
 
+/*########################################################################################################################*
+*-----------------------------------------------------------------Guns----------------------------------------------------*
+*#########################################################################################################################*/
+struct MeshModel* (*MeshModel_GunLookup)(int gun);
+
+/* The weapons of Half-Life's deathmatch. "anim" is what the player model's animations call them ("ref_aim_shotgun") */
+/*  and "file" is the model of the gun as held by a player */
+static const struct MeshGun mesh_guns[MESH_NUM_GUNS] = {
+	{ "crowbar",                    "crowbar",   "p_crowbar.mdl",    NULL },
+	{ "glock 9mmhandgun 9mm pistol","onehanded", "p_9mmhandgun.mdl", NULL },
+	{ "python 357 magnum",          "python",    "p_357.mdl",        "p_python.mdl" },
+	{ "9mmar mp5 smg ar",           "mp5",       "p_9mmar.mdl",      "p_mp5.mdl" },
+	{ "shotgun spas",               "shotgun",   "p_shotgun.mdl",    NULL },
+	{ "crossbow bow",               "bow",       "p_crossbow.mdl",   NULL },
+	{ "rpg rocket",                 "rpg",       "p_rpg.mdl",        NULL },
+	{ "gauss tau",                  "gauss",     "p_gauss.mdl",      NULL },
+	{ "egon gluon",                 "egon",      "p_egon.mdl",       NULL },
+	{ "hornetgun hive hgun",        "hive",      "p_hgun.mdl",       "p_hornetgun.mdl" },
+	{ "handgrenade grenade",        "grenade",   "p_grenade.mdl",    "p_handgrenade.mdl" },
+	{ "satchel",                    "satchel",   "p_satchel.mdl",    NULL },
+	{ "tripmine trip",              "trip",      "p_tripmine.mdl",   NULL },
+	{ "snark squeak",               "squeak",    "p_squeak.mdl",     NULL },
+};
+
+const struct MeshGun* MeshGun_Get(int index) {
+	return (index >= 0 && index < MESH_NUM_GUNS) ? &mesh_guns[index] : NULL;
+}
+
+int MeshGun_Find(const cc_string* name) {
+	int i, start, end;
+	for (i = 0; i < MESH_NUM_GUNS; i++)
+	{
+		const char* n = mesh_guns[i].names;
+		for (start = 0; n[start]; start = end)
+		{
+			cc_string word;
+			while (n[start] == ' ') start++;
+			for (end = start; n[end] && n[end] != ' '; end++) { }
+			word = String_Init((char*)n + start, end - start, end - start);
+			if (word.length && String_CaselessEquals(&word, name)) return i;
+		}
+	}
+	return -1;
+}
+
+
 int MeshModel_FindAnim(const struct MeshModel* m, const char* name) {
 	int i;
 	for (i = 0; i < m->numAnims; i++) { if (Mesh_NameIs(m->animNames[i], name)) return i; }
@@ -88,43 +146,97 @@ int MeshModel_FindAnim(const struct MeshModel* m, const char* name) {
 	return -1;
 }
 
-static int Mesh_FindAny(const struct MeshModel* m, const char* a, const char* b) {
-	int i = MeshModel_FindAnim(m, a);
-	if (i < 0 && b) i = MeshModel_FindAnim(m, b);
-	return i;
+/* Finds the animation called exactly one of the names, and if there's none, one that has one of them in its name. */
+/*  (so that e.g. "idle1" is picked over "crouch_idle" when looking for idle) */
+static int Mesh_FindAny(const struct MeshModel* m, const char* a, const char* b, const char* c) {
+	const char* names[3];
+	int i, n;
+	names[0] = a; names[1] = b; names[2] = c;
+
+	for (n = 0; n < 3; n++)
+	{
+		if (!names[n]) continue;
+		for (i = 0; i < m->numAnims; i++) { if (Mesh_NameIs(m->animNames[i], names[n])) return i; }
+	}
+	for (n = 0; n < 3; n++)
+	{
+		if (!names[n]) continue;
+		for (i = 0; i < m->numAnims; i++) { if (Mesh_NameHas(m->animNames[i], names[n])) return i; }
+	}
+	return -1;
 }
 
-/* Decides what to play. e->FileAnim: 0 = automatic, -1 = none, n = animation n-1 */
-static void Mesh_PickAnim(struct MeshModel* m, struct Entity* e, int* anim, double* time) {
-	float dx, dz, speed;
-	int a;
+/* e->Pitch is positive when looking down, but poses want up to be positive. If a player model's gun points the wrong way */
+/*  up and down, change this to 1.0f */
+#define MESH_PITCH_UP_SIGN -1.0f
 
-	*time = Game.Time;
+/* Fills in what the model should be doing. e->FileAnim: 0 = automatic, -1 = none, n = animation n-1 */
+static void Mesh_PickPose(struct MeshModel* m, struct Entity* e, struct MeshPose* pose) {
+	float dx, dy, dz, speed, vspeed;
+	cc_bool swimming, moving;
+	int a, gun, gait;
+
+	pose->time = Game.Time; pose->gaitAnim = -1; pose->gaitTime = Game.Time;
+	pose->aim  = false;     pose->pitch = 0.0f;
+
 	if (e->FileAnim < 0) {
 		/* no animation: the idle pose (frame 0) */
-		*anim = m->idleAnim;
-		*time = 0.0;
+		pose->anim = m->idleAnim;
+		pose->time = 0.0;
 		return;
 	}
+	pose->aim   = true;
+	pose->pitch = e->Pitch * MESH_PITCH_UP_SIGN;
+
 	if (e->FileAnim > 0) {
-		*anim = (e->FileAnim - 1 < m->numAnims) ? e->FileAnim - 1 : -1;
+		pose->anim = (e->FileAnim - 1 < m->numAnims) ? e->FileAnim - 1 : -1;
 		return;
 	}
 
-	/* automatic: horizontal speed over the last tick (1 tick = 50 ms) */
+	/* automatic: speed over the last tick (1 tick = 50 ms) */
 	dx = e->next.pos.x - e->prev.pos.x;
+	dy = e->next.pos.y - e->prev.pos.y;
 	dz = e->next.pos.z - e->prev.pos.z;
-	speed = Math_SqrtF(dx * dx + dz * dz) * 20.0f;
+	speed  = Math_SqrtF(dx * dx + dz * dz) * 20.0f;
+	vspeed = dy * 20.0f;
+
+	/* swimming = in water and not standing on anything. (Walking around in shallow water is still just walking) */
+	swimming = !e->OnGround && Entity_TouchesAnyWater(e);
+	if (swimming) {
+		moving = speed > 0.4f || vspeed > 0.4f || vspeed < -0.4f;
+		a = moving ? m->swimAnim : m->treadAnim;
+		if (a < 0) a = moving ? m->treadAnim : m->swimAnim;
+		if (a >= 0) { pose->anim = a; return; }
+		/* the model has no swimming animation, so it does the usual ones. Just never the jumping one */
+	}
+
+	if (m->isPlayer) {
+		/* a player model: the upper body aims the gun that's held, while the legs walk, run or stand */
+		if (!e->OnGround && !swimming && m->jumpAnim >= 0) { pose->anim = m->jumpAnim; return; }
+
+		gun = e->FileGun - 1;
+		a   = (gun >= 0 && gun < MESH_NUM_GUNS) ? m->gunAim[gun] : -1;
+		if (a < 0) a = m->idleAnim;
+
+		gait = m->deepIdleAnim >= 0 ? m->deepIdleAnim : m->idleAnim;
+		if (speed > 6.5f && m->runAnim >= 0)       gait = m->runAnim;
+		else if (speed > 0.4f && m->walkAnim >= 0) gait = m->walkAnim;
+		else if (speed > 0.4f && m->runAnim  >= 0) gait = m->runAnim;
+
+		pose->anim = a;
+		if (gait != a) pose->gaitAnim = gait;
+		return;
+	}
 
 	a = m->idleAnim;
-	if (!e->OnGround && m->jumpAnim >= 0) {
+	if (!e->OnGround && !swimming && m->jumpAnim >= 0) {
 		a = m->jumpAnim;
 	} else if (speed > 6.5f && m->runAnim >= 0) {
 		a = m->runAnim;
 	} else if (speed > 0.4f) {
 		a = m->walkAnim >= 0 ? m->walkAnim : (m->runAnim >= 0 ? m->runAnim : m->idleAnim);
 	}
-	*anim = a;
+	pose->anim = a;
 }
 
 
@@ -333,36 +445,29 @@ static CC_INLINE void Mesh_SkinVertex(const struct MeshModel* m, const float* ma
 	*nz = c[6]*ax + c[7]*ay + c[8]*az;
 }
 
-static void MeshModel_Draw(struct Entity* e) {
-	struct MeshModel* m = (struct MeshModel*)e->Model;
-	float mats[MESH_MAX_BONES * 12];
+/* Draws the batches of 'src' that the body value shows. The vertices are skinned with 'mats', and turned into ClassiCube's */
+/*  coordinates by coordModel (a gun held by a player has to be drawn at the size of the player) */
+static void Mesh_DrawBatches(const struct MeshModel* src, const struct MeshModel* coordModel, const float* mats, int body,
+							const struct MeshVariant* variant, PackedCol base) {
 	struct VertexTextured* dst;
-	PackedCol base = Models.Cols[0];
-	struct MeshVariant* variant = NULL;
 	GfxResourceID texID;
-	int anim, b, i, maxBatch = 0;
-	double time;
+	int b, i, maxBatch = 0;
 
-	if (!m->numVerts || !m->EvalBones) return;
-	for (b = 0; b < m->numBatches; b++) { if (m->batches[b].numVerts > maxBatch) maxBatch = m->batches[b].numVerts; }
+	for (b = 0; b < src->numBatches; b++) { if (src->batches[b].numVerts > maxBatch) maxBatch = src->batches[b].numVerts; }
 	if (!Mesh_EnsureBuffers(maxBatch)) return;
 
-	Mesh_PickAnim(m, e, &anim, &time);
-	m->EvalBones(m, anim, time, mats);
-	if (e->FileColors && m->numRemaps) variant = Mesh_GetVariant(m, e->FileTopColor, e->FileBottomColor);
-
-	for (b = 0; b < m->numBatches; b++)
+	for (b = 0; b < src->numBatches; b++)
 	{
-		const struct MeshBatch* batch = &m->batches[b];
-		if (!MeshModel_BodyShows(m, e->FileBody, batch->bodyPart, batch->subModel)) continue;
+		const struct MeshBatch* batch = &src->batches[b];
+		if (!MeshModel_BodyShows(src, body, batch->bodyPart, batch->subModel)) continue;
 		dst = mesh_scratch;
 
 		for (i = 0; i < batch->numVerts; i++, dst++)
 		{
-			const struct MeshVertex* v = &m->verts[batch->firstVert + i];
+			const struct MeshVertex* v = &src->verts[batch->firstVert + i];
 			float x, y, z, nx, ny, nz, len, s;
-			Mesh_SkinVertex(m, mats, v, &x, &y, &z, &nx, &ny, &nz);
-			y += m->visualOffsetY; /* visual-only offset; collision and picking stay unchanged */
+			Mesh_SkinVertex(coordModel, mats, v, &x, &y, &z, &nx, &ny, &nz);
+			y += coordModel->visualOffsetY; /* visual-only offset; collision and picking stay unchanged */
 
 			/* shading like the sides of a block: top 100%, bottom 50%, sides 60% and 80% */
 			len = nx * nx + ny * ny + nz * nz;
@@ -376,12 +481,66 @@ static void MeshModel_Draw(struct Entity* e) {
 			dst->U = v->u; dst->V = v->v;
 		}
 
-		texID = m->tex[batch->texture];
+		texID = src->tex[batch->texture];
 		if (variant && variant->tex[batch->texture]) texID = variant->tex[batch->texture];
 		if (texID) Gfx_BindTexture(texID);
 		Gfx_SetDynamicVbData(mesh_vb, mesh_scratch, batch->numVerts);
 		Gfx_DrawVb_IndexedTris(batch->numVerts);
 	}
+}
+
+/* Draws the gun a player is holding. The gun model has bones named like the player's ones (usually the right hand), */
+/*  and those follow the player, so it ends up in the hand whatever the player is doing. This is how the game does it too. */
+static void Mesh_DrawGun(const struct MeshModel* player, const struct Entity* e, const float* pmats, PackedCol base) {
+	const struct MeshModel* gun;
+	struct MeshPose pose;
+	float gmats[MESH_MAX_BONES * 12], out[MESH_MAX_BONES * 12], inv[12], local[12];
+	int i, j;
+
+	if (!MeshModel_GunLookup || !player->boneNames) return;
+	gun = MeshModel_GunLookup(e->FileGun - 1);
+	if (!gun || !gun->numVerts || !gun->EvalBones || !gun->boneNames || !gun->boneParents) return;
+
+	pose.anim = gun->idleAnim; pose.time = 0.0; pose.aim = false; pose.pitch = 0.0f; pose.gaitAnim = -1; pose.gaitTime = 0.0;
+	gun->EvalBones((struct MeshModel*)gun, &pose, gmats);
+
+	for (i = 0; i < gun->numBones; i++)
+	{
+		int parent = gun->boneParents[i], match = -1;
+		for (j = 0; j < player->numBones; j++)
+		{
+			if (Mesh_NameIs(gun->boneNames[i], player->boneNames[j])) { match = j; break; }
+		}
+
+		if (match >= 0) {
+			Mem_Copy(&out[i * 12], &pmats[match * 12], 12 * sizeof(float));
+		} else if (parent >= 0 && parent < i) {
+			/* a bone that only the gun has: moves with its parent, as it does in the gun's own pose */
+			MeshMat_InvertRigid(inv, &gmats[parent * 12]);
+			MeshMat_Mul(local, inv, &gmats[i * 12]);
+			MeshMat_Mul(&out[i * 12], &out[parent * 12], local);
+		} else {
+			Mem_Copy(&out[i * 12], &gmats[i * 12], 12 * sizeof(float));
+		}
+	}
+	Mesh_DrawBatches(gun, player, out, 0, NULL, base);
+}
+
+static void MeshModel_Draw(struct Entity* e) {
+	struct MeshModel* m = (struct MeshModel*)e->Model;
+	float mats[MESH_MAX_BONES * 12];
+	PackedCol base = Models.Cols[0];
+	struct MeshVariant* variant = NULL;
+	struct MeshPose pose;
+
+	if (!m->numVerts || !m->EvalBones) return;
+
+	Mesh_PickPose(m, e, &pose);
+	m->EvalBones(m, &pose, mats);
+	if (e->FileColors && m->numRemaps) variant = Mesh_GetVariant(m, e->FileTopColor, e->FileBottomColor);
+
+	Mesh_DrawBatches(m, m, mats, e->FileBody, variant, base);
+	if (e->FileGun > 0) Mesh_DrawGun(m, e, mats, base);
 }
 
 
@@ -449,8 +608,10 @@ void MeshModel_ContextRecreated(struct MeshModel* m) {
 /* Skins the whole model in the pose it's in with no animation, to measure it */
 static void Mesh_Measure(struct MeshModel* m, float* mn, float* mx) {
 	float mats[MESH_MAX_BONES * 12];
+	struct MeshPose pose;
 	int i, b, count = 0;
-	m->EvalBones(m, m->idleAnim, 0.0, mats);
+	pose.anim = m->idleAnim; pose.time = 0.0; pose.aim = false; pose.pitch = 0.0f; pose.gaitAnim = -1; pose.gaitTime = 0.0;
+	m->EvalBones(m, &pose, mats);
 
 	mn[0] = mn[1] = mn[2] =  1e30f;
 	mx[0] = mx[1] = mx[2] = -1e30f;
@@ -479,11 +640,25 @@ void MeshModel_Finish(struct MeshModel* m) {
 	float mn[3], mx[3], height, scale, w;
 	int i;
 
-	m->idleAnim = Mesh_FindAny(m, "idle", "stand");
-	m->walkAnim = Mesh_FindAny(m, "walk", "move");
-	m->runAnim  = Mesh_FindAny(m, "run",  "sprint");
-	m->jumpAnim = Mesh_FindAny(m, "jump", NULL);
+	m->idleAnim = Mesh_FindAny(m, "idle", "idle1", "stand");
+	m->walkAnim = Mesh_FindAny(m, "walk", "move",  NULL);
+	m->runAnim  = Mesh_FindAny(m, "run",  "sprint", NULL);
+	m->jumpAnim = Mesh_FindAny(m, "jump", NULL, NULL);
+	m->swimAnim  = Mesh_FindAny(m, "swim", NULL, NULL);
+	m->treadAnim = Mesh_FindAny(m, "treadwater", "tread", "hover");
+	m->deepIdleAnim = Mesh_FindAny(m, "deep_idle", NULL, NULL);
 	if (m->idleAnim < 0 && m->numAnims > 0) m->idleAnim = 0;
+
+	/* Half-Life deathmatch player models hold guns with "ref_aim_<gun>" animations that aim up and down */
+	m->isPlayer = MeshModel_FindAnim(m, "ref_aim_") >= 0;
+	for (i = 0; i < MESH_NUM_GUNS; i++)
+	{
+		char name[MESH_NAME_LEN];
+		cc_string str; String_InitArray_NT(str, name);
+		String_AppendConst(&str, "ref_aim_"); String_AppendConst(&str, mesh_guns[i].anim);
+		name[str.length] = '\0';
+		m->gunAim[i] = (short)(m->isPlayer ? MeshModel_FindAnim(m, name) : -1);
+	}
 
 	Mesh_Measure(m, mn, mx);
 	height = mx[1] - mn[1];
@@ -540,5 +715,7 @@ void MeshModel_Free(struct MeshModel* m) {
 	if (m->bitmaps)  Mem_Free(m->bitmaps);
 	if (m->tex)      Mem_Free(m->tex);
 	if (m->animNames) Mem_Free(m->animNames);
+	if (m->boneNames) Mem_Free(m->boneNames);
+	if (m->boneParents) Mem_Free(m->boneParents);
 	Mem_Free(m);
 }

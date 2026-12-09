@@ -44,6 +44,29 @@ struct MeshRemap {
 /* The textures of a model with one particular pair of colours, made when first needed */
 struct MeshVariant { cc_bool used; int top, bottom; struct Bitmap* bitmaps; GfxResourceID* tex; };
 
+/* What the bones should be doing for one frame */
+struct MeshPose {
+	int anim; double time; /* the animation (-1 = rest pose) and how long it has been playing, in seconds */
+	/* aim: animations that blend between looking down and looking up (Half-Life player models) follow pitch, */
+	/*  which is in degrees with up being positive */
+	cc_bool aim; float pitch;
+	/* -1 = the whole body does 'anim'. Otherwise the leg bones do this animation and the rest of the body does 'anim' */
+	/*  (Half-Life player models: the legs walk or run while the upper body aims) */
+	int gaitAnim; double gaitTime;
+};
+
+/* The guns Half-Life deathmatch player models can hold. Entity.FileGun is the index + 1 (0 = no gun) */
+struct MeshGun {
+	const char* names; /* what you can call it, separated by spaces. The first is the one shown */
+	const char* anim;  /* what the player's animations call it: "ref_aim_<anim>" is holding it */
+	const char* file;  /* the model of the gun as held by a player, in the models folder */
+	const char* file2; /* the same under another name, or NULL */
+};
+#define MESH_NUM_GUNS 14
+const struct MeshGun* MeshGun_Get(int index);
+/* Finds a gun by one of its names, ignoring case. -1 if there isn't one */
+int MeshGun_Find(const cc_string* name);
+
 struct MeshModel {
 	struct Model model; /* NOTE: must be the first field */
 	char nameBuf[STRING_SIZE + 1];
@@ -62,9 +85,14 @@ struct MeshModel {
 	struct MeshVariant variants[MESH_MAX_VARIANTS]; int nextVariant;
 
 	int numBones;
+	/* optional: the names and parents of the bones (-1 = none). Needed to attach a gun to a player model */
+	char (*boneNames)[MESH_NAME_LEN]; short* boneParents;
 	char (*animNames)[MESH_NAME_LEN]; int numAnims;
 	/* animations picked from the names, used when playing 'automatically'. -1 if there isn't one */
-	int idleAnim, walkAnim, runAnim, jumpAnim;
+	int idleAnim, walkAnim, runAnim, jumpAnim, swimAnim, treadAnim, deepIdleAnim;
+	/* Half-Life deathmatch player model: the upper body aims ("ref_aim_<gun>") while the legs do their own animation */
+	cc_bool isPlayer;
+	short gunAim[MESH_NUM_GUNS]; /* "ref_aim_<gun>" animation for each gun, -1 if there isn't one */
 
 	/* 3x3 matrix applied after skinning, to turn the file's coordinates into ClassiCube's (and scale them to blocks) */
 	float coord[9];
@@ -73,8 +101,8 @@ struct MeshModel {
 	Vec3 size;
 	struct AABB pick;
 
-	/* Works out the bone matrices (3 rows of 4 floats per bone) for an animation at a time in seconds. anim -1 = no animation / rest pose */
-	void (*EvalBones)(struct MeshModel* m, int anim, double time, float* mats);
+	/* Works out the bone matrices (3 rows of 4 floats per bone) for a pose */
+	void (*EvalBones)(struct MeshModel* m, const struct MeshPose* pose, float* mats);
 	void (*FreeData)(struct MeshModel* m);
 	void* data;
 };
@@ -96,6 +124,9 @@ cc_bool MeshModel_AddRemap(struct MeshModel* m, int tex, const cc_uint8* indices
 /* Whether a body value selects the given sub model of the given body part (always true for models without bodygroups) */
 cc_bool MeshModel_BodyShows(const struct MeshModel* m, int body, int bodyPart, int subModel);
 
+/* Set by ModelFiles: gives the model of a gun (loaded when it was chosen), or NULL if it isn't loaded. gun is 0 to MESH_NUM_GUNS - 1 */
+extern struct MeshModel* (*MeshModel_GunLookup)(int gun);
+
 /* Finds an animation by (part of) its name, ignoring case. -1 if none */
 int MeshModel_FindAnim(const struct MeshModel* m, const char* name);
 
@@ -105,6 +136,8 @@ void MeshMat_Identity(float* m);
 void MeshMat_Mul(float* out, const float* a, const float* b);
 /* Rotation of x/y/z degrees: x first, then y, then z (like Blockbench and ClassiCube's own model rotation) */
 void MeshMat_FromEuler(float* m, float xDeg, float yDeg, float zDeg);
+/* out = the inverse of a, for matrices that are only a rotation and a translation. out can be the same as a */
+void MeshMat_InvertRigid(float* out, const float* a);
 /* Rotation matrix (no translation) from a quaternion x,y,z,w, the way Half-Life does it */
 void MeshMat_FromQuat(float* m, const float* q);
 

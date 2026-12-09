@@ -272,6 +272,7 @@ static void FP_PrintHelp(void) {
 	FP_Msg("&aanim [auto|off|list|<name or number>] &7- play the model's animations");
 	FP_Msg("&abody [list|<number>|<part> <model>] &7- pick the .mdl model's body parts");
 	FP_Msg("&acolor <top> <bottom>|off &7- upper/lower body colours (0-255) of .mdl player models");
+	FP_Msg("&agun [list|<name>|none] &7- the gun a deathmatch .mdl player model holds");
 	FP_Msg("&askin <name|url> &7- skin for humanoid / texture-less models");
 	FP_Msg("&amimic [on|off] &7- copy your movement and rotation");
 	FP_Msg("&aoffset <degrees> &7- rotation offset while mimicking (180 = flipped)");
@@ -343,6 +344,10 @@ static void FakePlayer_Execute(const cc_string* args, int argsCount) {
 		if (!FP_RequireActive()) return;
 		ModelFile_BodyCommand(FP_Entity(), &rest);
 
+	} else if (String_CaselessEqualsConst(&sub, "gun")) {
+		if (!FP_RequireActive()) return;
+		ModelFile_GunCommand(FP_Entity(), &rest);
+
 	} else if (String_CaselessEqualsConst(&sub, "color") || String_CaselessEqualsConst(&sub, "colour")) {
 		if (!FP_RequireActive()) return;
 		ModelFile_ColorCommand(FP_Entity(), &rest);
@@ -397,7 +402,7 @@ struct ChatCommand FakePlayerCommand = {
 	"FakePlayer", FakePlayer_Execute,
 	COMMAND_FLAG_UNSPLIT_ARGS,
 	{
-		"&a/client fakeplayer <spawn|remove|name|model|anim|body|color|skin|mimic|offset|tp|status|help>",
+		"&a/client fakeplayer <spawn|remove|name|model|anim|body|color|gun|skin|mimic|offset|tp|status|help>",
 		"&eSpawns a client-side player at your position that also shows in the tab list.",
 		"&e/client fakeplayer model <file> loads a .bbmodel or Half-Life .mdl (looks in",
 		"&ethe path you give, then the &fmodels &efolder). &fmimic &ecopies your movement,",

@@ -33,6 +33,10 @@ void ModelFile_BodyCommand(struct Entity* e, const cc_string* arg);
 /* /client modelcolor and /client fakeplayer color. arg: "<top> <bottom>", "top <n>", "bottom <n>", or off */
 /* Changes the colours of the upper and lower body of player models (textures named DM_Base or Remap...) */
 void ModelFile_ColorCommand(struct Entity* e, const cc_string* arg);
+/* /client modelgun and /client fakeplayer gun. arg: nothing or list, a gun's name (shotgun, 9mmar, python...) or none */
+/* Makes a Half-Life deathmatch player model hold that gun: the upper body does the "ref_aim_<gun>" animation, and the */
+/*  gun's own model (p_shotgun.mdl and so on, found in the models folder) is drawn in its hand */
+void ModelFile_GunCommand(struct Entity* e, const cc_string* arg);
 
 CC_END_HEADER
 #endif

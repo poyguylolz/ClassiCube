@@ -125,6 +125,8 @@ struct Entity {
 	/*  (0-255 hues) of the model's remappable textures. FileColors = false means the model's own colours */
 	cc_uint8 FileColors, FileTopColor, FileBottomColor;
 	int FileBody;
+	/* Half-Life deathmatch player models: the gun that's held, as a MeshGun index + 1 (0 = none) */
+	cc_uint8 FileGun;
 	struct AABB ModelAABB;
 	Vec3 ModelScale, Size;
 	int _skinReqID;

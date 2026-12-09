@@ -136,7 +136,7 @@ void Entity_SetModel(struct Entity* e, const cc_string* model) {
 	if (!e->Model) Entity_SetBlockModel(e, &name);
 
 	/* body/colour choices belong to one .mdl model, so they don't carry over to a different model */
-	if (e->Model != oldModel) { e->FileBody = 0; e->FileColors = false; }
+	if (e->Model != oldModel) { e->FileBody = 0; e->FileColors = false; e->FileGun = 0; }
 
 	Entity_ParseScale(e, &scale);
 	Entity_UpdateModelBounds(e);

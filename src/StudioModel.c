@@ -76,10 +76,16 @@ struct StudioSeq {
 	int numFrames;
 	int group, animIndex;
 	cc_bool valid;
+	/* an animation can have several versions that are mixed together, e.g. 9 of looking from down to up (aiming) */
+	int numBlends, blendType[2];
+	float blendStart[2], blendEnd[2];
 };
+#define STUDIO_BLEND_ROTATION 0x38 /* STUDIO_XR | STUDIO_YR | STUDIO_ZR: the blend is an angle (pitch), not a movement */
 struct StudioData {
 	cc_uint8* buf; int len;
 	int numBones; struct StudioBone bones[MESH_MAX_BONES];
+	cc_uint8 gaitBone[MESH_MAX_BONES]; /* the bones of the legs, which follow the 'gait' animation of player models */
+	cc_bool hasGait;
 	int numSeqs;  struct StudioSeq* seqs;
 	cc_uint8* groupBuf[STUDIO_MAX_GROUPS]; int groupLen[STUDIO_MAX_GROUPS];
 	cc_uint32 groupTried, groupMissing; /* bit n = animation file n (<name>0n.mdl) was looked for / couldn't be used */
@@ -237,46 +243,168 @@ static void Studio_CalcBoneQuaternion(const cc_uint8* b, int len, int frame, flo
 	}
 }
 
-static void Studio_EvalBones(struct MeshModel* m, int anim, double time, float* mats) {
-	struct StudioData* d = (struct StudioData*)m->data;
+static cc_bool Studio_NameHas(const char* hay, const char* needle) {
+	int i, j;
+	for (i = 0; hay[i]; i++)
+	{
+		for (j = 0; needle[j]; j++)
+		{
+			char c = hay[i + j];
+			if (!c) return false;
+			if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+			if (c != needle[j]) break;
+		}
+		if (!needle[j]) return true;
+	}
+	return false;
+}
+
+/* The bones of the legs of a player model (the root and pelvis too, as walking moves them). In Half-Life these follow */
+/*  the "gait" animation while the rest of the body does what the gun being held needs */
+static cc_bool Studio_IsLegBone(const char* name) {
+	if (Studio_NameHas(name, "thigh") || Studio_NameHas(name, "calf") || Studio_NameHas(name, "foot")) return true;
+	if (Studio_NameHas(name, "toe")   || Studio_NameHas(name, " leg") || Studio_NameHas(name, "pelvis")) return true;
+	return (name[0] == 'B' || name[0] == 'b') && Studio_NameHas(name, "bip01") && name[5] == '\0';
+}
+
+/* The local position and rotation of every bone for one version ("blend") of a sequence, at a frame */
+static void Studio_PoseBlend(const struct StudioData* d, const struct StudioSeq* seq, int blend, int frame, float s,
+							float (*pos)[3], float (*quat)[4]) {
+	const cc_uint8* b = d->groupBuf[seq->group]; int len = d->groupLen[seq->group];
+	int i;
+	for (i = 0; i < d->numBones; i++)
+	{
+		int panim = seq->animIndex + (blend * d->numBones + i) * 12;
+		Studio_CalcBoneQuaternion(b, len, frame, s, &d->bones[i], panim, quat[i]);
+		Studio_CalcBonePosition(b, len, frame, s, &d->bones[i], panim, pos[i]);
+	}
+}
+
+/* pos/quat = pos/quat mixed with p2/q2, t of the way */
+static void Studio_PoseMix(int numBones, float (*pos)[3], float (*quat)[4], float (*p2)[3], float (*q2)[4], float t) {
+	float q[4], res[4];
+	int i, j;
+	for (i = 0; i < numBones; i++)
+	{
+		for (j = 0; j < 3; j++) pos[i][j] = pos[i][j] * (1.0f - t) + p2[i][j] * t;
+		for (j = 0; j < 4; j++) q[j] = q2[i][j];
+		Studio_QuaternionSlerp(quat[i], q, t, res);
+		for (j = 0; j < 4; j++) quat[i][j] = res[j];
+	}
+}
+
+/* Where 'value' is between the start and end of a blend, 0 to 1 */
+static float Studio_BlendFraction(const struct StudioSeq* seq, int i, float value) {
+	float start = seq->blendStart[i], end = seq->blendEnd[i], f;
+	if (end - start < 0.1f) return 0.5f;
+	f = (value - start) / (end - start);
+	return f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f);
+}
+
+/* Mixes 'count' blends in a row (starting at 'first') by how far along them 'frac' is */
+static void Studio_Pose1D(const struct StudioData* d, const struct StudioSeq* seq, int first, int count, float frac, int frame, float s,
+						float (*pos)[3], float (*quat)[4]) {
+	float tp[MESH_MAX_BONES][3], tq[MESH_MAX_BONES][4];
+	float t = frac * (float)(count - 1);
+	int i = (int)t;
+	if (count < 2) { Studio_PoseBlend(d, seq, first, frame, s, pos, quat); return; }
+
+	if (i > count - 2) i = count - 2;
+	if (i < 0) i = 0;
+	t -= (float)i;
+
+	Studio_PoseBlend(d, seq, first + i, frame, s, pos, quat);
+	if (t > 0.001f) {
+		Studio_PoseBlend(d, seq, first + i + 1, frame, s, tp, tq);
+		Studio_PoseMix(d->numBones, pos, quat, tp, tq, t);
+	}
+}
+
+/* The local position and rotation of every bone for an animation at a time. For animations with blends, the first blend */
+/*  is mixed by 'pitch' (degrees, up is positive) if aim is true, and is in the middle otherwise */
+static void Studio_PoseAnim(const struct StudioData* d, int anim, double time, cc_bool aim, float pitch,
+							float (*pos)[3], float (*quat)[4]) {
 	const struct StudioSeq* seq = NULL;
-	const cc_uint8* b = NULL;
-	int len = 0, i, frame = 0, panim;
-	float f = 0.0f, s = 0.0f, q[4], local[12], pos[3];
+	float f = 0.0f, s = 0.0f, s0 = 0.5f, s1 = 0.5f;
+	int i, frame = 0, rows = 1, cols;
 
 	/* no animation: the first animation, at its first frame. (models usually start with their idle/reference pose) */
 	if (anim >= 0 && anim < d->numSeqs && d->seqs[anim].valid) seq = &d->seqs[anim];
 	else if (d->numSeqs > 0 && d->seqs[0].valid)               seq = &d->seqs[0];
 
-	if (seq) {
-		b = d->groupBuf[seq->group]; len = d->groupLen[seq->group];
-		if (seq->numFrames > 1 && anim >= 0 && time > 0.0) {
-			/* like the model viewer: loop over numframes - 1 */
-			double span = (double)(seq->numFrames - 1);
-			double t = time * (double)seq->fps;
-			f = (float)(t - span * (double)(long)(t / span));
-			if (f < 0.0f) f = 0.0f;
+	if (!seq) {
+		for (i = 0; i < d->numBones; i++)
+		{
+			const struct StudioBone* bone = &d->bones[i];
+			float ang[3];
+			ang[0] = bone->value[3]; ang[1] = bone->value[4]; ang[2] = bone->value[5];
+			Studio_AngleQuaternion(ang, quat[i]);
+			pos[i][0] = bone->value[0]; pos[i][1] = bone->value[1]; pos[i][2] = bone->value[2];
 		}
-		frame = (int)f;
-		if (frame > seq->numFrames - 1) { frame = seq->numFrames - 1; f = (float)frame; }
-		s     = f - (float)frame;
+		return;
+	}
+
+	if (seq->numFrames > 1 && anim >= 0 && time > 0.0) {
+		/* like the model viewer: loop over numframes - 1 */
+		double span = (double)(seq->numFrames - 1);
+		double t = time * (double)seq->fps;
+		f = (float)(t - span * (double)(long)(t / span));
+		if (f < 0.0f) f = 0.0f;
+	}
+	frame = (int)f;
+	if (frame > seq->numFrames - 1) { frame = seq->numFrames - 1; f = (float)frame; }
+	s = f - (float)frame;
+
+	if (seq->numBlends <= 1) { Studio_PoseBlend(d, seq, 0, frame, s, pos, quat); return; }
+
+	/* Aiming: the first blend runs from looking down to looking up (like Half-Life's StudioPlayerBlend). */
+	if (aim && (seq->blendType[0] & STUDIO_BLEND_ROTATION)) s0 = Studio_BlendFraction(seq, 0, pitch);
+
+	/* 4 or 9 blends with two kinds of blending are a grid (2x2 or 3x3): the first kind goes along the rows, the second down */
+	cols = seq->numBlends;
+	if (seq->blendType[1] != 0 && seq->numBlends == 4) { rows = 2; cols = 2; }
+	if (seq->blendType[1] != 0 && seq->numBlends == 9) { rows = 3; cols = 3; }
+
+	if (rows == 1) {
+		Studio_Pose1D(d, seq, 0, cols, s0, frame, s, pos, quat);
+	} else {
+		float rp[MESH_MAX_BONES][3], rq[MESH_MAX_BONES][4];
+		float t = s1 * (float)(rows - 1);
+		int r = (int)t;
+		if (r > rows - 2) r = rows - 2;
+		t -= (float)r;
+		Studio_Pose1D(d, seq, r * cols, cols, s0, frame, s, pos, quat);
+		if (t > 0.001f) {
+			Studio_Pose1D(d, seq, (r + 1) * cols, cols, s0, frame, s, rp, rq);
+			Studio_PoseMix(d->numBones, pos, quat, rp, rq, t);
+		}
+	}
+}
+
+static void Studio_EvalBones(struct MeshModel* m, const struct MeshPose* pose, float* mats) {
+	struct StudioData* d = (struct StudioData*)m->data;
+	float pos[MESH_MAX_BONES][3], quat[MESH_MAX_BONES][4], local[12];
+	int i;
+
+	Studio_PoseAnim(d, pose->anim, pose->time, pose->aim, pose->pitch, pos, quat);
+
+	if (pose->gaitAnim >= 0 && d->hasGait) {
+		/* the legs do their own animation, the rest of the body keeps the one it has */
+		float gpos[MESH_MAX_BONES][3], gquat[MESH_MAX_BONES][4];
+		Studio_PoseAnim(d, pose->gaitAnim, pose->gaitTime, false, 0.0f, gpos, gquat);
+		for (i = 0; i < d->numBones; i++)
+		{
+			if (!d->gaitBone[i]) continue;
+			Mem_Copy(pos[i],  gpos[i],  sizeof(pos[i]));
+			Mem_Copy(quat[i], gquat[i], sizeof(quat[i]));
+		}
 	}
 
 	for (i = 0; i < d->numBones; i++)
 	{
 		const struct StudioBone* bone = &d->bones[i];
-		if (seq) {
-			panim = seq->animIndex + i * 12;
-			Studio_CalcBoneQuaternion(b, len, frame, s, bone, panim, q);
-			Studio_CalcBonePosition(b, len, frame, s, bone, panim, pos);
-		} else {
-			float ang[3] = { bone->value[3], bone->value[4], bone->value[5] };
-			Studio_AngleQuaternion(ang, q);
-			pos[0] = bone->value[0]; pos[1] = bone->value[1]; pos[2] = bone->value[2];
-		}
-
-		MeshMat_FromQuat(local, q);
-		local[3] = pos[0]; local[7] = pos[1]; local[11] = pos[2];
+		MeshMat_FromQuat(local, quat[i]);
+		local[3] = pos[i][0]; local[7] = pos[i][1]; local[11] = pos[i][2];
 
 		if (bone->parent < 0) {
 			Mem_Copy(&mats[i * 12], local, sizeof(local));
@@ -545,6 +673,18 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 		if (bone->parent >= i || bone->parent < -1) bone->parent = -1; /* parents always come first */
 	}
 
+	/* names and parents are kept for gun models: a gun's bones follow the player bones that have the same names */
+	m->boneNames   = (char (*)[MESH_NAME_LEN])Mem_TryAllocCleared(numBones, MESH_NAME_LEN);
+	m->boneParents = (short*)Mem_TryAllocCleared(numBones, sizeof(short));
+	if (!m->boneNames || !m->boneParents) { err = "out of memory"; goto fail; }
+	for (i = 0; i < numBones; i++)
+	{
+		RdStr(d->buf, len, boneIndex + i * STUDIO_BONE_SIZE, m->boneNames[i], 32);
+		m->boneParents[i] = (short)d->bones[i].parent;
+		d->gaitBone[i] = (cc_uint8)Studio_IsLegBone(m->boneNames[i]);
+		if (d->gaitBone[i]) d->hasGait = true;
+	}
+
 	/* ---- sequences (the animations) ---- */
 	if (numSeq < 0 || numSeq > STUDIO_MAX_SEQS) { err = "model has too many animations"; goto fail; }
 	if (numGroups < 1 || numGroups > STUDIO_MAX_GROUPS) numGroups = 1;
@@ -563,6 +703,15 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 		seq->fps       = RdF32(d->buf, len, off + 32);
 		seq->numFrames = RdI32(d->buf, len, off + 56);
 		seq->animIndex = RdI32(d->buf, len, off + 124);
+		seq->numBlends = RdI32(d->buf, len, off + 120);
+		for (j = 0; j < 2; j++)
+		{
+			seq->blendType[j]  = RdI32(d->buf, len, off + 128 + j * 4);
+			seq->blendStart[j] = RdF32(d->buf, len, off + 136 + j * 4);
+			seq->blendEnd[j]   = RdF32(d->buf, len, off + 144 + j * 4);
+		}
+		if (seq->numBlends < 1) seq->numBlends = 1;
+		if (seq->numBlends > 16) seq->numBlends = 16;
 		group          = RdI32(d->buf, len, off + 156);
 		seq->group     = (group >= 0 && group < numGroups) ? group : 0;
 		seq->valid     = false;
@@ -587,6 +736,8 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 		if (!d->groupBuf[seq->group]) continue; /* its file couldn't be found */
 		base = seq->animIndex;
 		if (base < 0 || !Rd_Ok(d->groupLen[seq->group], base, numBones * 12)) continue;
+		/* only use as many blends as the file has the data for */
+		while (seq->numBlends > 1 && !Rd_Ok(d->groupLen[seq->group], base, seq->numBlends * numBones * 12)) seq->numBlends--;
 		seq->valid = true;
 	}
 

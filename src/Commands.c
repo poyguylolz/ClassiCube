@@ -335,6 +335,22 @@ static struct ChatCommand ModelBodyCommand = {
 	}
 };
 
+static void ModelGun_Execute(const cc_string* args, int argsCount) {
+	static const cc_string empty = String_FromConst("");
+	ModelFile_GunCommand(&Entities.CurPlayer->Base, argsCount ? args : &empty);
+}
+
+static struct ChatCommand ModelGunCommand = {
+	"ModelGun", ModelGun_Execute,
+	COMMAND_FLAG_SINGLEPLAYER_ONLY | COMMAND_FLAG_UNSPLIT_ARGS,
+	{
+		"&a/client modelgun [list|<gun>|none]",
+		"&eMakes a Half-Life deathmatch player model (set with &a/client model&e) hold a gun,",
+		"&elike &ashotgun&e, &a9mmar&e, &apython&e, &acrowbar&e or &agauss&e. The arms aim it, and the gun's own",
+		"&emodel (p_shotgun.mdl and so on, from the models folder) is drawn in its hand.",
+	}
+};
+
 static void ModelColor_Execute(const cc_string* args, int argsCount) {
 	static const cc_string empty = String_FromConst("");
 	ModelFile_ColorCommand(&Entities.CurPlayer->Base, argsCount ? args : &empty);
@@ -1791,6 +1807,7 @@ static void OnInit(void) {
 	Commands_Register(&ModelAnimCommand);
 	Commands_Register(&ModelBodyCommand);
 	Commands_Register(&ModelColorCommand);
+	Commands_Register(&ModelGunCommand);
 	Commands_Register(&SkinCommand);
 	Commands_Register(&TeleportCommand);
 	Commands_Register(&ClearDeniedCommand);
