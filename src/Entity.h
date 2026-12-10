@@ -107,6 +107,16 @@ struct EntityVTABLE {
 #define ENTITY_FLAG_CLASSIC_ADJUST 0x04
 
 /* Contains a model, along with position, velocity, and rotation. May also contain other fields and properties. */
+/* State of the animations of an entity with a .mdl model. All zero when nothing has been played yet */
+struct EntityMdlAnim {
+	cc_bool started;
+	double lastTime;                  /* when this was last updated, to know how long a frame took */
+	short seq, prevSeq, gait, prevGait; /* the animations playing and the ones blended out of (-1 = none) */
+	float frame, prevFrame, gaitFrame, prevGaitFrame;
+	double seqStart, gaitStart;       /* when the current animations started */
+	float gaitYaw;                    /* where the legs point, in degrees from where the body faces (positive = left) */
+};
+
 struct Entity {
 	const struct EntityVTABLE* VTABLE;
 	Vec3 Position;
@@ -127,6 +137,9 @@ struct Entity {
 	int FileBody;
 	/* Half-Life deathmatch player models: the gun that's held, as a MeshGun index + 1 (0 = none) */
 	cc_uint8 FileGun;
+	/* Half-Life .mdl models: what each entity's animations are doing, so they start from their first frame, blend into each other, */
+	/*  and the legs of player models can turn towards where they're moving (see MeshModel.c) */
+	struct EntityMdlAnim FileState;
 	struct AABB ModelAABB;
 	Vec3 ModelScale, Size;
 	int _skinReqID;

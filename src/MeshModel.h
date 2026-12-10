@@ -23,6 +23,9 @@ struct MeshVertex {
 	float u, v;        /* texture coordinates, 0 to 1 */
 	short bone, nbone; /* bone that moves the vertex / the normal */
 };
+#define MESH_TEX_CHROME     0x01 /* shiny: the texture is an environment map, lit by which way the surface faces the viewer */
+#define MESH_TEX_FULLBRIGHT 0x02 /* not shaded */
+
 /* The quads (4 vertices each) that use one texture. bodyPart/subModel say which 'body' choice the quads belong to */
 /*  (always 0 and 0 for models without bodygroups, which are always drawn) */
 struct MeshBatch { int texture, firstVert, numVerts; short bodyPart, subModel; };
@@ -44,16 +47,29 @@ struct MeshRemap {
 /* The textures of a model with one particular pair of colours, made when first needed */
 struct MeshVariant { cc_bool used; int top, bottom; struct Bitmap* bitmaps; GfxResourceID* tex; };
 
-/* What the bones should be doing for one frame */
+/* What the bones should be doing for one frame. Use MeshPose_Init to make one, then fill in what's needed */
 struct MeshPose {
-	int anim; double time; /* the animation (-1 = rest pose) and how long it has been playing, in seconds */
+	int anim;            /* the animation (-1 = rest pose) */
+	cc_bool useFrame;    /* true: 'frame' is the frame shown. false: 'time' (seconds) picks it, and the animation loops */
+	float frame; double time;
+	/* blending out of the animation that was playing before. prevMix is how much of the pose is still the old one (0 to 1) */
+	int prevAnim; float prevFrame, prevMix;
 	/* aim: animations that blend between looking down and looking up (Half-Life player models) follow pitch, */
-	/*  which is in degrees with up being positive */
+	/*  which is in degrees with up being positive. Pitch beyond what the animation covers leans the whole body, like Half-Life */
 	cc_bool aim; float pitch;
-	/* -1 = the whole body does 'anim'. Otherwise the leg bones do this animation and the rest of the body does 'anim' */
-	/*  (Half-Life player models: the legs walk or run while the upper body aims) */
-	int gaitAnim; double gaitTime;
+	/* gaitAnim -1 = the whole body does 'anim'. Otherwise the leg bones do this animation instead (and blend out of */
+	/*  prevGaitAnim), and the rest of the body does 'anim' (Half-Life player models: the legs walk while the upper body aims) */
+	int gaitAnim; float gaitFrame; int prevGaitAnim; float prevGaitFrame, prevGaitMix;
+	/* the whole model is turned this many degrees around the vertical (positive = left). This is how the legs of a player */
+	/*  model point where it's moving while the upper body faces the way it's looking */
+	float yaw;
+	/* the four bone controllers Half-Life player models use to twist the spine (0 to 255, 127 = not twisted) */
+	cc_bool hasControllers; cc_uint8 controller[4];
 };
+void MeshPose_Init(struct MeshPose* pose);
+
+/* How one animation plays */
+struct MeshAnimInfo { float fps; int numFrames; cc_bool looping; float linear; /* linear: distance covered by one cycle, in model units. 0 = unknown */ };
 
 /* The guns Half-Life deathmatch player models can hold. Entity.FileGun is the index + 1 (0 = no gun) */
 struct MeshGun {
@@ -77,6 +93,7 @@ struct MeshModel {
 
 	/* the textures are kept as bitmaps so they can be recreated after the graphics context is lost */
 	struct Bitmap* bitmaps; GfxResourceID* tex; int numTex;
+	cc_uint8* texFlags; /* MESH_TEX_ flags of each texture. NULL = none */
 
 	/* optional: bodygroups, and textures that can have their colours changed */
 	struct MeshBodyPart* bodyParts; int numBodyParts;
@@ -103,6 +120,8 @@ struct MeshModel {
 
 	/* Works out the bone matrices (3 rows of 4 floats per bone) for a pose */
 	void (*EvalBones)(struct MeshModel* m, const struct MeshPose* pose, float* mats);
+	/* optional: how an animation plays (speed, whether it loops...). NULL for models whose animations just loop with time */
+	cc_bool (*AnimInfo)(const struct MeshModel* m, int anim, struct MeshAnimInfo* info);
 	void (*FreeData)(struct MeshModel* m);
 	void* data;
 };

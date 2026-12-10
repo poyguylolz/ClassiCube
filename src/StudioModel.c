@@ -24,6 +24,9 @@
 #define STUDIO_MAX_SEQS     2048
 #define STUDIO_MAX_GROUPS   32
 #define STUDIO_MAX_QUADS    120000
+#define STUDIO_RLOOP        0x8000 /* a controller that goes all the way round (a turning head) */
+#define STUDIO_NF_CHROME    0x02 /* shiny: the texture is an environment map */
+#define STUDIO_NF_FULLBRIGHT 0x04
 #define STUDIO_NF_COLORMAP  0x08 /* texture's colours can be changed (player models) - an Xash3D flag, not in Valve's studio.h */
 #define STUDIO_NF_MASKED    0x40
 #define STUDIO_MAX_SUBMODELS 256  /* per body part */
@@ -79,12 +82,18 @@ struct StudioSeq {
 	/* an animation can have several versions that are mixed together, e.g. 9 of looking from down to up (aiming) */
 	int numBlends, blendType[2];
 	float blendStart[2], blendEnd[2];
+	int flags;     /* STUDIO_LOOPING = 1 */
+	float linear;  /* how far the animation moves the model over one cycle, in model units (for walking and running) */
 };
+/* Bone controllers move a bone by a value that's set while playing (a head turning, a torso twisting) */
+#define STUDIO_MAX_CONTROLLERS 16
+struct StudioController { int type; float start, end; int index; };
 #define STUDIO_BLEND_ROTATION 0x38 /* STUDIO_XR | STUDIO_YR | STUDIO_ZR: the blend is an angle (pitch), not a movement */
 struct StudioData {
 	cc_uint8* buf; int len;
 	int numBones; struct StudioBone bones[MESH_MAX_BONES];
 	cc_uint8 gaitBone[MESH_MAX_BONES]; /* the bones of the legs, which follow the 'gait' animation of player models */
+	struct StudioController ctl[STUDIO_MAX_CONTROLLERS]; int numControllers;
 	cc_bool hasGait;
 	int numSeqs;  struct StudioSeq* seqs;
 	cc_uint8* groupBuf[STUDIO_MAX_GROUPS]; int groupLen[STUDIO_MAX_GROUPS];
@@ -171,6 +180,9 @@ static int Studio_FindSpan(const cc_uint8* b, int len, int pv, int frame, int* k
 #define AV_TOTAL(pv)    RdU8(b, len, (pv) + 1)
 #define AV_VALUE(pv, i) ((float)RdI16(b, len, (pv) + 2 * (i)))
 
+/* What each bone controller adds, for the pose being worked out right now */
+static float studio_adj[STUDIO_MAX_CONTROLLERS]; static int studio_numAdj;
+
 static void Studio_CalcBonePosition(const cc_uint8* b, int len, int frame, float s, const struct StudioBone* bone, int panim, float* pos) {
 	int j, k, pv, off, valid;
 	for (j = 0; j < 3; j++)
@@ -196,6 +208,11 @@ static void Studio_CalcBonePosition(const cc_uint8* b, int len, int frame, float
 				pos[j] += AV_VALUE(pv, valid) * bone->scale[j];
 			}
 		}
+	}
+	for (j = 0; j < 3; j++)
+	{
+		int c = bone->controller[j];
+		if (c >= 0 && c < studio_numAdj) pos[j] += studio_adj[c];
 	}
 }
 
@@ -232,6 +249,12 @@ static void Studio_CalcBoneQuaternion(const cc_uint8* b, int len, int frame, flo
 		}
 		angle1[j] = bone->value[j + 3] + angle1[j] * bone->scale[j + 3];
 		angle2[j] = bone->value[j + 3] + angle2[j] * bone->scale[j + 3];
+	}
+
+	for (j = 0; j < 3; j++)
+	{
+		int c = bone->controller[j + 3];
+		if (c >= 0 && c < studio_numAdj) { angle1[j] += studio_adj[c]; angle2[j] += studio_adj[c]; }
 	}
 
 	if (angle1[0] != angle2[0] || angle1[1] != angle2[1] || angle1[2] != angle2[2]) {
@@ -320,9 +343,39 @@ static void Studio_Pose1D(const struct StudioData* d, const struct StudioSeq* se
 	}
 }
 
-/* The local position and rotation of every bone for an animation at a time. For animations with blends, the first blend */
-/*  is mixed by 'pitch' (degrees, up is positive) if aim is true, and is in the middle otherwise */
-static void Studio_PoseAnim(const struct StudioData* d, int anim, double time, cc_bool aim, float pitch,
+/* Works out what the bone controllers add. The ones that aren't set by the pose are in the middle of their range, */
+/*  or at zero if that's in it (which is what the model viewer starts with) */
+static void Studio_SetupControllers(const struct StudioData* d, const struct MeshPose* pose) {
+	int j;
+	studio_numAdj = d->numControllers;
+	for (j = 0; j < d->numControllers; j++)
+	{
+		const struct StudioController* c = &d->ctl[j];
+		float v, value;
+
+		if (pose->hasControllers && c->index >= 0 && c->index <= 3) {
+			v = (float)pose->controller[c->index];
+		} else if ((c->type & STUDIO_RLOOP) || c->end == c->start) {
+			v = 0.0f;
+		} else {
+			v = 255.0f * (0.0f - c->start) / (c->end - c->start);
+			v = v < 0.0f ? 0.0f : (v > 255.0f ? 255.0f : v);
+		}
+
+		if (c->type & STUDIO_RLOOP) {
+			value = v * (360.0f / 256.0f) + c->start; /* goes all the way round */
+		} else {
+			v /= 255.0f;
+			value = (1.0f - v) * c->start + v * c->end;
+		}
+		studio_adj[j] = (c->type & STUDIO_BLEND_ROTATION) ? value * (MATH_PI / 180.0f) : value;
+	}
+}
+
+/* The local position and rotation of every bone for an animation. The frame is either given, or worked out from the time */
+/*  (looping). For animations with blends, the first blend is mixed by 'pitch' (degrees, up is positive) if aim is true, */
+/*  and is in the middle otherwise */
+static void Studio_PoseAnim(const struct StudioData* d, int anim, cc_bool useFrame, float frameIn, double time, cc_bool aim, float pitch,
 							float (*pos)[3], float (*quat)[4]) {
 	const struct StudioSeq* seq = NULL;
 	float f = 0.0f, s = 0.0f, s0 = 0.5f, s1 = 0.5f;
@@ -344,13 +397,15 @@ static void Studio_PoseAnim(const struct StudioData* d, int anim, double time, c
 		return;
 	}
 
-	if (seq->numFrames > 1 && anim >= 0 && time > 0.0) {
+	if (useFrame) {
+		f = frameIn;
+	} else if (seq->numFrames > 1 && anim >= 0 && time > 0.0) {
 		/* like the model viewer: loop over numframes - 1 */
 		double span = (double)(seq->numFrames - 1);
 		double t = time * (double)seq->fps;
 		f = (float)(t - span * (double)(long)(t / span));
-		if (f < 0.0f) f = 0.0f;
 	}
+	if (f < 0.0f) f = 0.0f;
 	frame = (int)f;
 	if (frame > seq->numFrames - 1) { frame = seq->numFrames - 1; f = (float)frame; }
 	s = f - (float)frame;
@@ -381,23 +436,69 @@ static void Studio_PoseAnim(const struct StudioData* d, int anim, double time, c
 	}
 }
 
+/* Studio_PoseAnim, then mixed with the animation that was playing before (if it's still blending out) */
+static void Studio_PoseBlended(const struct StudioData* d, const struct MeshPose* pose, cc_bool gait, cc_bool aim,
+								float (*pos)[3], float (*quat)[4]) {
+	int anim        = gait ? pose->gaitAnim  : pose->anim,      prev    = gait ? pose->prevGaitAnim : pose->prevAnim;
+	float frame     = gait ? pose->gaitFrame : pose->frame,     prevF   = gait ? pose->prevGaitFrame : pose->prevFrame;
+	float prevMix   = gait ? pose->prevGaitMix : pose->prevMix;
+
+	Studio_PoseAnim(d, anim, pose->useFrame, frame, pose->time, aim, pose->pitch, pos, quat);
+	if (prevMix > 0.001f && prev >= 0) {
+		float pp[MESH_MAX_BONES][3], pq[MESH_MAX_BONES][4];
+		Studio_PoseAnim(d, prev, true, prevF, 0.0, aim, pose->pitch, pp, pq);
+		Studio_PoseMix(d->numBones, pos, quat, pp, pq, prevMix > 1.0f ? 1.0f : prevMix);
+	}
+}
+
+/* How far past the end of the animation's blend range the pitch is, in degrees. (Half-Life's StudioPlayerBlend) */
+static float Studio_AimExcess(const struct StudioData* d, int anim, float pitch) {
+	const struct StudioSeq* seq;
+	if (anim < 0 || anim >= d->numSeqs) return 0.0f;
+	seq = &d->seqs[anim];
+	if (!seq->valid || seq->numBlends <= 1 || !(seq->blendType[0] & STUDIO_BLEND_ROTATION)) return 0.0f;
+	if (seq->blendEnd[0] - seq->blendStart[0] < 0.1f) return 0.0f;
+
+	if (pitch < seq->blendStart[0]) return pitch - seq->blendStart[0];
+	if (pitch > seq->blendEnd[0])   return pitch - seq->blendEnd[0];
+	return 0.0f;
+}
+
 static void Studio_EvalBones(struct MeshModel* m, const struct MeshPose* pose, float* mats) {
 	struct StudioData* d = (struct StudioData*)m->data;
-	float pos[MESH_MAX_BONES][3], quat[MESH_MAX_BONES][4], local[12];
+	float pos[MESH_MAX_BONES][3], quat[MESH_MAX_BONES][4], local[12], turn[12], rz[12], ry[12];
+	float tilt = 0.0f;
+	cc_bool rotated;
 	int i;
 
-	Studio_PoseAnim(d, pose->anim, pose->time, pose->aim, pose->pitch, pos, quat);
+	Studio_SetupControllers(d, pose);
+	Studio_PoseBlended(d, pose, false, pose->aim, pos, quat);
 
 	if (pose->gaitAnim >= 0 && d->hasGait) {
 		/* the legs do their own animation, the rest of the body keeps the one it has */
 		float gpos[MESH_MAX_BONES][3], gquat[MESH_MAX_BONES][4];
-		Studio_PoseAnim(d, pose->gaitAnim, pose->gaitTime, false, 0.0f, gpos, gquat);
+		Studio_PoseBlended(d, pose, true, false, gpos, gquat);
 		for (i = 0; i < d->numBones; i++)
 		{
 			if (!d->gaitBone[i]) continue;
 			Mem_Copy(pos[i],  gpos[i],  sizeof(pos[i]));
 			Mem_Copy(quat[i], gquat[i], sizeof(quat[i]));
 		}
+	}
+
+	/* Looking up or down more than the aiming animation covers leans the whole body instead, by a third of the excess. */
+	/*  Looking up leans back, which is up in the pose (the model's front tips towards its z axis) */
+	if (pose->aim) tilt = -Studio_AimExcess(d, pose->anim, pose->pitch) / 3.0f;
+
+	/* turning the whole model: yaw around z, then pitch around y. Only the bones at the root need turning */
+	rotated = pose->yaw != 0.0f || tilt != 0.0f;
+	if (rotated) {
+		float ya = pose->yaw * (MATH_PI / 180.0f), ta = tilt * (MATH_PI / 180.0f);
+		float cy = Math_CosF(ya), sy = Math_SinF(ya), cp = Math_CosF(ta), sp = Math_SinF(ta);
+		Mem_Set(rz, 0, sizeof(rz)); Mem_Set(ry, 0, sizeof(ry));
+		rz[0] = cy; rz[1] = -sy; rz[4] = sy; rz[5] = cy; rz[10] = 1.0f;
+		ry[0] = cp; ry[2] = sp;  ry[5] = 1.0f; ry[8] = -sp; ry[10] = cp;
+		MeshMat_Mul(turn, rz, ry);
 	}
 
 	for (i = 0; i < d->numBones; i++)
@@ -407,11 +508,29 @@ static void Studio_EvalBones(struct MeshModel* m, const struct MeshPose* pose, f
 		local[3] = pos[i][0]; local[7] = pos[i][1]; local[11] = pos[i][2];
 
 		if (bone->parent < 0) {
-			Mem_Copy(&mats[i * 12], local, sizeof(local));
+			if (rotated) {
+				float t[12];
+				MeshMat_Mul(t, turn, local);
+				Mem_Copy(&mats[i * 12], t, sizeof(t));
+			} else {
+				Mem_Copy(&mats[i * 12], local, sizeof(local));
+			}
 		} else {
 			MeshMat_Mul(&mats[i * 12], &mats[bone->parent * 12], local);
 		}
 	}
+}
+
+static cc_bool Studio_AnimInfo(const struct MeshModel* m, int anim, struct MeshAnimInfo* info) {
+	const struct StudioData* d = (const struct StudioData*)m->data;
+	const struct StudioSeq* seq;
+	if (!d || anim < 0 || anim >= d->numSeqs || !d->seqs[anim].valid) return false;
+
+	seq = &d->seqs[anim];
+	info->fps = seq->fps; info->numFrames = seq->numFrames;
+	info->looping = (seq->flags & 1) != 0;
+	info->linear  = seq->linear;
+	return true;
 }
 
 
@@ -580,6 +699,9 @@ static const char* Studio_ReadTextures(const struct StudioFile* f, struct MeshMo
 		bitmaps[i].scan0 = px; bitmaps[i].width = pw; bitmaps[i].height = ph;
 		texSize[i * 2] = (float)pw; texSize[i * 2 + 1] = (float)ph;
 
+		if (flags & STUDIO_NF_CHROME)     m->texFlags[i] |= MESH_TEX_CHROME;
+		if (flags & STUDIO_NF_FULLBRIGHT) m->texFlags[i] |= MESH_TEX_FULLBRIGHT;
+
 		/* player models: "DM_Base" and "Remap..." textures (or any texture with the colormap flag) */
 		RdStr(b, len, off, name, sizeof(name));
 		if ((flags & STUDIO_NF_COLORMAP) || Studio_NameStarts(name, "dm_base") || Studio_NameStarts(name, "remap")) {
@@ -638,6 +760,7 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 	if (!m || !d) { err = "out of memory"; goto fail; }
 	MeshModel_Init(m, modelName);
 	m->data = d; m->FreeData = Studio_FreeData; m->EvalBones = Studio_EvalBones;
+	m->AnimInfo  = Studio_AnimInfo;
 
 	d->buf = (cc_uint8*)Mem_TryAlloc(len, 1);
 	if (!d->buf) { err = "out of memory"; goto fail; }
@@ -673,6 +796,23 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 		if (bone->parent >= i || bone->parent < -1) bone->parent = -1; /* parents always come first */
 	}
 
+	/* bone controllers */
+	{
+		int numCtl = RdI32(d->buf, len, 148), ctlIndex = RdI32(d->buf, len, 152);
+		if (numCtl < 0) numCtl = 0;
+		if (numCtl > STUDIO_MAX_CONTROLLERS) numCtl = STUDIO_MAX_CONTROLLERS;
+		if (numCtl > 0 && (ctlIndex < 0 || !Rd_Ok(len, ctlIndex, numCtl * 24))) numCtl = 0;
+		for (i = 0; i < numCtl; i++)
+		{
+			int off = ctlIndex + i * 24;
+			d->ctl[i].type  = RdI32(d->buf, len, off + 4);
+			d->ctl[i].start = RdF32(d->buf, len, off + 8);
+			d->ctl[i].end   = RdF32(d->buf, len, off + 12);
+			d->ctl[i].index = RdI32(d->buf, len, off + 20);
+		}
+		d->numControllers = numCtl;
+	}
+
 	/* names and parents are kept for gun models: a gun's bones follow the player bones that have the same names */
 	m->boneNames   = (char (*)[MESH_NAME_LEN])Mem_TryAllocCleared(numBones, MESH_NAME_LEN);
 	m->boneParents = (short*)Mem_TryAllocCleared(numBones, sizeof(short));
@@ -704,6 +844,8 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 		seq->numFrames = RdI32(d->buf, len, off + 56);
 		seq->animIndex = RdI32(d->buf, len, off + 124);
 		seq->numBlends = RdI32(d->buf, len, off + 120);
+		seq->flags  = RdI32(d->buf, len, off + 36);
+		seq->linear = RdF32(d->buf, len, off + 76);
 		for (j = 0; j < 2; j++)
 		{
 			seq->blendType[j]  = RdI32(d->buf, len, off + 128 + j * 4);
@@ -757,8 +899,9 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 
 	m->bitmaps = (struct Bitmap*)Mem_TryAllocCleared(numTex, sizeof(struct Bitmap));
 	m->tex     = (GfxResourceID*)Mem_TryAllocCleared(numTex, sizeof(GfxResourceID));
+	m->texFlags = (cc_uint8*)Mem_TryAllocCleared(numTex, 1);
 	texSize    = (float*)Mem_TryAllocCleared(numTex * 2, sizeof(float));
-	if (!m->bitmaps || !m->tex || !texSize) { err = "out of memory"; goto fail; }
+	if (!m->bitmaps || !m->tex || !m->texFlags || !texSize) { err = "out of memory"; goto fail; }
 	m->numTex = numTex;
 	err = Studio_ReadTextures(&texFile, m, texSize);
 	if (err) goto fail;

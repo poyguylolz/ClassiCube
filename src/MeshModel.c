@@ -117,6 +117,12 @@ static const struct MeshGun mesh_guns[MESH_NUM_GUNS] = {
 	{ "snark squeak",               "squeak",    "p_squeak.mdl",     NULL },
 };
 
+void MeshPose_Init(struct MeshPose* pose) {
+	Mem_Set(pose, 0, sizeof(struct MeshPose));
+	pose->anim = -1; pose->prevAnim = -1; pose->gaitAnim = -1; pose->prevGaitAnim = -1;
+	pose->useFrame = true;
+}
+
 const struct MeshGun* MeshGun_Get(int index) {
 	return (index >= 0 && index < MESH_NUM_GUNS) ? &mesh_guns[index] : NULL;
 }
@@ -166,39 +172,53 @@ static int Mesh_FindAny(const struct MeshModel* m, const char* a, const char* b,
 	return -1;
 }
 
+/*########################################################################################################################*
+*---------------------------------------------------------Animation handling----------------------------------------------*
+*#########################################################################################################################*/
 /* e->Pitch is positive when looking down, but poses want up to be positive. If a player model's gun points the wrong way */
 /*  up and down, change this to 1.0f */
 #define MESH_PITCH_UP_SIGN -1.0f
 
-/* Fills in what the model should be doing. e->FileAnim: 0 = automatic, -1 = none, n = animation n-1 */
-static void Mesh_PickPose(struct MeshModel* m, struct Entity* e, struct MeshPose* pose) {
-	float dx, dy, dz, speed, vspeed;
+/* Seconds taken to blend from one animation into the next. Half-Life does the same, so changes of animation aren't sudden */
+#define MESH_BLEND_TIME 0.2f
+
+static float Mesh_Wrap180(float a) {
+	while (a >  180.0f) a -= 360.0f;
+	while (a < -180.0f) a += 360.0f;
+	return a;
+}
+
+/* Animations that go round and round however they were made, as opposed to ones that play once (jumping) */
+static cc_bool Mesh_IsCycle(const struct MeshModel* m, int a) {
+	return a >= 0 && (a == m->idleAnim || a == m->walkAnim || a == m->runAnim || a == m->swimAnim ||
+					a == m->treadAnim || a == m->deepIdleAnim);
+}
+
+/* What should be playing, from what the entity is doing */
+struct MeshChoice {
+	int anim, gait;
+	float speed, dx, dz; /* blocks per second over the ground, and the direction (in the world) it's moving in */
+	cc_bool automatic;   /* false when the animation was picked by hand */
+};
+
+static void Mesh_Choose(struct MeshModel* m, struct Entity* e, struct MeshChoice* c) {
+	float dy, speed, vspeed;
 	cc_bool swimming, moving;
 	int a, gun, gait;
 
-	pose->time = Game.Time; pose->gaitAnim = -1; pose->gaitTime = Game.Time;
-	pose->aim  = false;     pose->pitch = 0.0f;
-
-	if (e->FileAnim < 0) {
-		/* no animation: the idle pose (frame 0) */
-		pose->anim = m->idleAnim;
-		pose->time = 0.0;
-		return;
-	}
-	pose->aim   = true;
-	pose->pitch = e->Pitch * MESH_PITCH_UP_SIGN;
-
+	c->gait = -1; c->speed = 0.0f; c->dx = 0.0f; c->dz = 0.0f; c->automatic = false;
 	if (e->FileAnim > 0) {
-		pose->anim = (e->FileAnim - 1 < m->numAnims) ? e->FileAnim - 1 : -1;
+		c->anim = (e->FileAnim - 1 < m->numAnims) ? e->FileAnim - 1 : -1;
 		return;
 	}
+	c->automatic = true;
 
-	/* automatic: speed over the last tick (1 tick = 50 ms) */
-	dx = e->next.pos.x - e->prev.pos.x;
-	dy = e->next.pos.y - e->prev.pos.y;
-	dz = e->next.pos.z - e->prev.pos.z;
-	speed  = Math_SqrtF(dx * dx + dz * dz) * 20.0f;
-	vspeed = dy * 20.0f;
+	/* speed over the last tick (1 tick = 50 ms) */
+	c->dx = (e->next.pos.x - e->prev.pos.x) * 20.0f;
+	c->dz = (e->next.pos.z - e->prev.pos.z) * 20.0f;
+	dy    = (e->next.pos.y - e->prev.pos.y) * 20.0f;
+	c->speed = speed = Math_SqrtF(c->dx * c->dx + c->dz * c->dz);
+	vspeed = dy;
 
 	/* swimming = in water and not standing on anything. (Walking around in shallow water is still just walking) */
 	swimming = !e->OnGround && Entity_TouchesAnyWater(e);
@@ -206,13 +226,13 @@ static void Mesh_PickPose(struct MeshModel* m, struct Entity* e, struct MeshPose
 		moving = speed > 0.4f || vspeed > 0.4f || vspeed < -0.4f;
 		a = moving ? m->swimAnim : m->treadAnim;
 		if (a < 0) a = moving ? m->treadAnim : m->swimAnim;
-		if (a >= 0) { pose->anim = a; return; }
+		if (a >= 0) { c->anim = a; return; }
 		/* the model has no swimming animation, so it does the usual ones. Just never the jumping one */
 	}
 
 	if (m->isPlayer) {
 		/* a player model: the upper body aims the gun that's held, while the legs walk, run or stand */
-		if (!e->OnGround && !swimming && m->jumpAnim >= 0) { pose->anim = m->jumpAnim; return; }
+		if (!e->OnGround && !swimming && m->jumpAnim >= 0) { c->anim = m->jumpAnim; return; }
 
 		gun = e->FileGun - 1;
 		a   = (gun >= 0 && gun < MESH_NUM_GUNS) ? m->gunAim[gun] : -1;
@@ -223,8 +243,8 @@ static void Mesh_PickPose(struct MeshModel* m, struct Entity* e, struct MeshPose
 		else if (speed > 0.4f && m->walkAnim >= 0) gait = m->walkAnim;
 		else if (speed > 0.4f && m->runAnim  >= 0) gait = m->runAnim;
 
-		pose->anim = a;
-		if (gait != a) pose->gaitAnim = gait;
+		c->anim = a;
+		if (gait != a) c->gait = gait;
 		return;
 	}
 
@@ -236,9 +256,146 @@ static void Mesh_PickPose(struct MeshModel* m, struct Entity* e, struct MeshPose
 	} else if (speed > 0.4f) {
 		a = m->walkAnim >= 0 ? m->walkAnim : (m->runAnim >= 0 ? m->runAnim : m->idleAnim);
 	}
-	pose->anim = a;
+	c->anim = a;
 }
 
+/* Moves a frame number on. Walking and running animations are played at the speed that the feet keep still on the ground */
+/*  (like Half-Life does with 'linear movement'), others at their frame rate. dir = -1 plays it backwards */
+static void Mesh_AdvanceFrame(const struct MeshModel* m, const struct Entity* e, int anim, float* frame, float dt, float dist, float dir) {
+	struct MeshAnimInfo info;
+	float span, step, scale;
+
+	if (!m->AnimInfo || !m->AnimInfo(m, anim, &info) || info.numFrames <= 1) { *frame = 0.0f; return; }
+	span  = (float)(info.numFrames - 1);
+	scale = (m->coord[1] < 0 ? -m->coord[1] : m->coord[1]) * (e->ModelScale.y > 0.0f ? e->ModelScale.y : 1.0f); /* model units to blocks */
+
+	if (info.linear > 0.01f && dist > 0.0f && scale > 0.00001f) {
+		step = (dist / scale) * span / info.linear;
+	} else {
+		step = info.fps * dt;
+	}
+	*frame += step * dir;
+
+	if (info.looping || Mesh_IsCycle(m, anim)) {
+		*frame -= span * (float)(int)(*frame / span);
+		if (*frame < 0.0f) *frame += span;
+	} else {
+		*frame = *frame < 0.0f ? 0.0f : (*frame > span ? span : *frame);
+	}
+}
+
+/* The legs of a player model point where it's moving, and the spine twists so the upper body still faces where it looks. */
+/*  Returns the direction the legs should turn to (in degrees, 0 = ahead of the body, positive = left) */
+static float Mesh_LegsTarget(const struct Entity* e, const struct MeshChoice* c, cc_bool* reversed) {
+	Vec3 f = Vec3_GetDirVector(e->Yaw * MATH_DEG2RAD, 0.0f);
+	/* the body faces f, and what's to its left is f turned a quarter turn the other way around the vertical */
+	float ahead = c->dx * f.x + c->dz * f.z, left = c->dx * f.z - c->dz * f.x;
+	float target = Math_Atan2f(ahead, left) * MATH_RAD2DEG;
+
+	/* the body can only twist so far (120 degrees), so when going backwards the legs face the front and run backwards */
+	*reversed = false;
+	if (-target > 120.0f)      { target += 180.0f; *reversed = true; }
+	else if (-target < -120.0f) { target -= 180.0f; *reversed = true; }
+	return Mesh_Wrap180(target);
+}
+
+/* Works out the pose to draw. This keeps the state of the entity's animations, so they behave like Half-Life's: */
+/*  - an animation starts from its first frame when it's chosen, and a jump stays at its last frame until landing */
+/*  - changing animation blends from the old one into the new one over a fifth of a second */
+/*  - walking and running play as fast as the entity is moving, so feet don't slide, and stop when it stops */
+/*  - the aiming animation follows where the player looks, and looking further than it goes leans the body */
+/*  - legs turn to where a player is moving (strafing, going backwards) and the spine twists the other way */
+static void Mesh_UpdatePose(struct MeshModel* m, struct Entity* e, struct MeshPose* pose) {
+	struct EntityMdlAnim* st = &e->FileState;
+	struct MeshChoice c;
+	double now = Game.Time;
+	float dt, dist, dir = 1.0f, mix, pitch;
+	cc_bool legsBackwards = false;
+
+	MeshPose_Init(pose);
+	pose->time = now;
+
+	if (e->FileAnim < 0) {
+		/* no animation: the idle pose (frame 0) */
+		pose->anim = m->idleAnim;
+		st->started = false;
+		return;
+	}
+
+	/* e->Pitch goes from 0 to 360 (-90 degrees, looking up, is 270) so it has to be put back into -180 to 180 */
+	pitch = e->Pitch;
+	while (pitch >  180.0f) pitch -= 360.0f;
+	while (pitch < -180.0f) pitch += 360.0f;
+	pose->aim   = true;
+	pose->pitch = pitch * MESH_PITCH_UP_SIGN;
+
+	Mesh_Choose(m, e, &c);
+
+	if (!m->AnimInfo) {
+		/* models without animation info (box models) just have their animations loop with time */
+		pose->anim = c.anim; pose->useFrame = false;
+		return;
+	}
+
+	dt = st->started ? (float)(now - st->lastTime) : 0.0f;
+	if (dt < 0.0f) dt = 0.0f;
+	if (dt > 0.25f) dt = 0.25f; /* e.g. the entity wasn't visible for a while */
+	st->lastTime = now;
+	dist = c.speed * dt;
+
+	if (!st->started || st->seq >= m->numAnims || st->gait >= m->numAnims) {
+		st->started = true;
+		st->seq = (short)c.anim; st->gait = (short)c.gait; st->prevSeq = -1; st->prevGait = -1;
+		st->frame = st->gaitFrame = 0.0f; st->seqStart = st->gaitStart = now; st->gaitYaw = 0.0f;
+	}
+	if (c.anim != st->seq) {
+		st->prevSeq = st->seq; st->prevFrame = st->frame;
+		st->seq = (short)c.anim; st->frame = 0.0f; st->seqStart = now;
+	}
+	if (c.gait != st->gait) {
+		struct MeshAnimInfo from, to;
+		float phase = 0.0f;
+		st->prevGait = st->gait; st->prevGaitFrame = st->gaitFrame;
+		/* walking turning into running carries on from the same point of the step, so the feet don't jump */
+		if (c.gait >= 0 && st->gait >= 0 && Mesh_IsCycle(m, c.gait) && Mesh_IsCycle(m, st->gait) &&
+			m->AnimInfo(m, st->gait, &from) && m->AnimInfo(m, c.gait, &to) && from.numFrames > 1 && to.numFrames > 1) {
+			phase = st->gaitFrame / (float)(from.numFrames - 1) * (float)(to.numFrames - 1);
+		}
+		st->gait = (short)c.gait; st->gaitFrame = phase; st->gaitStart = now;
+	}
+
+	/* legs and spine of player models */
+	if (m->isPlayer && c.automatic) {
+		float target = 0.0f, gy = st->gaitYaw, twist, v;
+		if (c.speed > 0.4f) {
+			target = Mesh_LegsTarget(e, &c, &legsBackwards);
+			gy += Mesh_Wrap180(target - gy) * (dt * 12.0f > 1.0f ? 1.0f : dt * 12.0f); /* quickly, but not in one jump */
+		} else {
+			gy += Mesh_Wrap180(0.0f - gy) * (dt * 4.0f > 1.0f ? 1.0f : dt * 4.0f);   /* standing still: the legs turn back slowly */
+		}
+		gy = Mesh_Wrap180(gy);
+		st->gaitYaw = gy;
+
+		twist = -gy; /* how far the spine has to turn the other way to still face ahead */
+		v = ((twist / 4.0f) + 30.0f) / (60.0f / 255.0f); /* the 4 spine controllers take a quarter each, from -30 to 30 degrees */
+		v = v < 0.0f ? 0.0f : (v > 255.0f ? 255.0f : v);
+		pose->yaw = gy;
+		pose->hasControllers = true;
+		pose->controller[0] = pose->controller[1] = pose->controller[2] = pose->controller[3] = (cc_uint8)(v + 0.5f);
+		if (legsBackwards) dir = -1.0f;
+	}
+
+	Mesh_AdvanceFrame(m, e, st->seq, &st->frame, dt, c.gait < 0 ? dist : 0.0f, 1.0f);
+	if (st->gait >= 0) Mesh_AdvanceFrame(m, e, st->gait, &st->gaitFrame, dt, dist, dir);
+
+	pose->anim = st->seq; pose->frame = st->frame;
+	pose->gaitAnim = st->gait; pose->gaitFrame = st->gaitFrame;
+
+	mix = 1.0f - (float)(now - st->seqStart) / MESH_BLEND_TIME;
+	if (st->prevSeq >= 0 && mix > 0.0f) { pose->prevAnim = st->prevSeq; pose->prevFrame = st->prevFrame; pose->prevMix = mix; }
+	mix = 1.0f - (float)(now - st->gaitStart) / MESH_BLEND_TIME;
+	if (st->prevGait >= 0 && mix > 0.0f) { pose->prevGaitAnim = st->prevGait; pose->prevGaitFrame = st->prevGaitFrame; pose->prevGaitMix = mix; }
+}
 
 /*########################################################################################################################*
 *------------------------------------------------------Body parts and colours---------------------------------------------*
@@ -445,20 +602,101 @@ static CC_INLINE void Mesh_SkinVertex(const struct MeshModel* m, const float* ma
 	*nz = c[6]*ax + c[7]*ay + c[8]*az;
 }
 
+/* Shiny ("chrome") textures aren't mapped onto the model, they're an environment map: what part of the picture is shown at */
+/*  a point depends on which way the surface faces the viewer, so it seems to reflect and shines as the model or camera moves. */
+/*  This is where the camera is, in the space of the model */
+struct MeshChrome { cc_bool ok; float cam[3], right[3], down[3]; };
+
+static void Mesh_SetupChrome(struct MeshModel* m, struct Entity* e, struct MeshChrome* ch) {
+	struct Matrix t, mv;
+	float r[9], inv[9], det, l;
+	int i, j;
+	ch->ok = false;
+
+	/* the matrix the model is being drawn with: from its own space into the camera's */
+	Model_GetEntityTransform(&m->model, e, &t);
+	Matrix_Mul(&mv, &t, &Gfx.View);
+	r[0] = mv.row1.x; r[1] = mv.row1.y; r[2] = mv.row1.z;
+	r[3] = mv.row2.x; r[4] = mv.row2.y; r[5] = mv.row2.z;
+	r[6] = mv.row3.x; r[7] = mv.row3.y; r[8] = mv.row3.z;
+
+	/* inverse of the 3x3 part (the camera's directions, back in the model's space) */
+	det = r[0] * (r[4] * r[8] - r[5] * r[7]) - r[1] * (r[3] * r[8] - r[5] * r[6]) + r[2] * (r[3] * r[7] - r[4] * r[6]);
+	if (Math_AbsF(det) < 0.0000001f) return;
+	det = 1.0f / det;
+	inv[0] = (r[4] * r[8] - r[5] * r[7]) * det; inv[1] = (r[2] * r[7] - r[1] * r[8]) * det; inv[2] = (r[1] * r[5] - r[2] * r[4]) * det;
+	inv[3] = (r[5] * r[6] - r[3] * r[8]) * det; inv[4] = (r[0] * r[8] - r[2] * r[6]) * det; inv[5] = (r[2] * r[3] - r[0] * r[5]) * det;
+	inv[6] = (r[3] * r[7] - r[4] * r[6]) * det; inv[7] = (r[1] * r[6] - r[0] * r[7]) * det; inv[8] = (r[0] * r[4] - r[1] * r[3]) * det;
+
+	/* the camera is where the camera space has (0,0,0). The rows of the inverse are the camera's right and up directions */
+	for (j = 0; j < 3; j++)
+	{
+		ch->cam[j] = -(mv.row4.x * inv[j] + mv.row4.y * inv[3 + j] + mv.row4.z * inv[6 + j]);
+		ch->right[j] = inv[j];
+		ch->down[j]  = -inv[3 + j];
+	}
+	for (i = 0; i < 2; i++)
+	{
+		float* v = i == 0 ? ch->right : ch->down;
+		l = Math_SqrtF(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+		if (l < 0.000001f) return;
+		v[0] /= l; v[1] /= l; v[2] /= l;
+	}
+	ch->ok = true;
+}
+
+/* The two directions that the shiny texture's coordinates measure from, for the bone a normal is attached to. Like */
+/*  Half-Life's: both are at right angles to the direction from the camera to the bone. The first one points down the screen */
+/*  and the second to the left of it, which is why the reflection is the way round that Half-Life has it. */
+static void Mesh_ChromeBone(const struct MeshModel* coordModel, const float* mats, const struct MeshChrome* ch, int bone,
+							float* up, float* right) {
+	struct MeshVertex origin;
+	float px, py, pz, nx, ny, nz, tmp[3], l, d;
+	int i;
+
+	Mem_Set(&origin, 0, sizeof(origin));
+	origin.bone = (short)bone; origin.nbone = (short)bone;
+	Mesh_SkinVertex(coordModel, mats, &origin, &px, &py, &pz, &nx, &ny, &nz);
+	py += coordModel->visualOffsetY;
+
+	tmp[0] = px - ch->cam[0]; tmp[1] = py - ch->cam[1]; tmp[2] = pz - ch->cam[2];
+	l = Math_SqrtF(tmp[0] * tmp[0] + tmp[1] * tmp[1] + tmp[2] * tmp[2]);
+	if (l < 0.000001f) { tmp[0] = 0.0f; tmp[1] = 0.0f; tmp[2] = -1.0f; l = 1.0f; }
+	for (i = 0; i < 3; i++) tmp[i] /= l;
+
+	for (i = 0; i < 2; i++)
+	{
+		const float* v = i == 0 ? ch->down : ch->right;
+		float* o = i == 0 ? up : right, sign = i == 0 ? 1.0f : -1.0f;
+		d = v[0] * tmp[0] + v[1] * tmp[1] + v[2] * tmp[2];
+		o[0] = v[0] - tmp[0] * d; o[1] = v[1] - tmp[1] * d; o[2] = v[2] - tmp[2] * d;
+		l = Math_SqrtF(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]);
+		if (l < 0.000001f) l = 1.0f;
+		o[0] *= sign / l; o[1] *= sign / l; o[2] *= sign / l;
+	}
+}
+
 /* Draws the batches of 'src' that the body value shows. The vertices are skinned with 'mats', and turned into ClassiCube's */
 /*  coordinates by coordModel (a gun held by a player has to be drawn at the size of the player) */
 static void Mesh_DrawBatches(const struct MeshModel* src, const struct MeshModel* coordModel, const float* mats, int body,
-							const struct MeshVariant* variant, PackedCol base) {
+							const struct MeshVariant* variant, PackedCol base, const struct MeshChrome* chrome) {
 	struct VertexTextured* dst;
 	GfxResourceID texID;
+	float cUp[MESH_MAX_BONES][3], cRight[MESH_MAX_BONES][3];
+	cc_uint8 cDone[MESH_MAX_BONES];
 	int b, i, maxBatch = 0;
 
 	for (b = 0; b < src->numBatches; b++) { if (src->batches[b].numVerts > maxBatch) maxBatch = src->batches[b].numVerts; }
 	if (!Mesh_EnsureBuffers(maxBatch)) return;
+	Mem_Set(cDone, 0, sizeof(cDone));
 
 	for (b = 0; b < src->numBatches; b++)
 	{
 		const struct MeshBatch* batch = &src->batches[b];
+		int flags = src->texFlags ? src->texFlags[batch->texture] : 0;
+		cc_bool shiny = (flags & MESH_TEX_CHROME) && chrome && chrome->ok;
+		float texW = (float)src->bitmaps[batch->texture].width, texH = (float)src->bitmaps[batch->texture].height;
+
 		if (!MeshModel_BodyShows(src, body, batch->bodyPart, batch->subModel)) continue;
 		dst = mesh_scratch;
 
@@ -471,14 +709,27 @@ static void Mesh_DrawBatches(const struct MeshModel* src, const struct MeshModel
 
 			/* shading like the sides of a block: top 100%, bottom 50%, sides 60% and 80% */
 			len = nx * nx + ny * ny + nz * nz;
-			if (len > 0.000001f) {
+			if (flags & MESH_TEX_FULLBRIGHT) {
+				s = 1.0f;
+			} else if (len > 0.000001f) {
 				s = (ny * ny * (ny > 0 ? 1.0f : 0.5f) + nx * nx * 0.6f + nz * nz * 0.8f) / len;
 			} else {
 				s = 1.0f;
 			}
 			dst->x = x; dst->y = y; dst->z = z;
 			dst->Col = PackedCol_Scale(base, s);
-			dst->U = v->u; dst->V = v->v;
+
+			if (shiny && len > 0.000001f) {
+				/* 64 texels across the picture, whichever way the surface faces */
+				float inv = 1.0f / Math_SqrtF(len), cs, ct;
+				int nb = v->nbone;
+				if (!cDone[nb]) { Mesh_ChromeBone(coordModel, mats, chrome, nb, cUp[nb], cRight[nb]); cDone[nb] = 1; }
+				cs = ((nx * cRight[nb][0] + ny * cRight[nb][1] + nz * cRight[nb][2]) * inv + 1.0f) * 32.0f;
+				ct = ((nx * cUp[nb][0]    + ny * cUp[nb][1]    + nz * cUp[nb][2])    * inv + 1.0f) * 32.0f;
+				dst->U = cs / texW; dst->V = ct / texH;
+			} else {
+				dst->U = v->u; dst->V = v->v;
+			}
 		}
 
 		texID = src->tex[batch->texture];
@@ -489,9 +740,16 @@ static void Mesh_DrawBatches(const struct MeshModel* src, const struct MeshModel
 	}
 }
 
+static cc_bool Mesh_HasChrome(const struct MeshModel* m) {
+	int i;
+	if (!m->texFlags) return false;
+	for (i = 0; i < m->numTex; i++) { if (m->texFlags[i] & MESH_TEX_CHROME) return true; }
+	return false;
+}
+
 /* Draws the gun a player is holding. The gun model has bones named like the player's ones (usually the right hand), */
 /*  and those follow the player, so it ends up in the hand whatever the player is doing. This is how the game does it too. */
-static void Mesh_DrawGun(const struct MeshModel* player, const struct Entity* e, const float* pmats, PackedCol base) {
+static void Mesh_DrawGun(const struct MeshModel* player, const struct Entity* e, const float* pmats, PackedCol base, const struct MeshChrome* chrome) {
 	const struct MeshModel* gun;
 	struct MeshPose pose;
 	float gmats[MESH_MAX_BONES * 12], out[MESH_MAX_BONES * 12], inv[12], local[12];
@@ -501,7 +759,8 @@ static void Mesh_DrawGun(const struct MeshModel* player, const struct Entity* e,
 	gun = MeshModel_GunLookup(e->FileGun - 1);
 	if (!gun || !gun->numVerts || !gun->EvalBones || !gun->boneNames || !gun->boneParents) return;
 
-	pose.anim = gun->idleAnim; pose.time = 0.0; pose.aim = false; pose.pitch = 0.0f; pose.gaitAnim = -1; pose.gaitTime = 0.0;
+	MeshPose_Init(&pose);
+	pose.anim = gun->idleAnim;
 	gun->EvalBones((struct MeshModel*)gun, &pose, gmats);
 
 	for (i = 0; i < gun->numBones; i++)
@@ -523,7 +782,7 @@ static void Mesh_DrawGun(const struct MeshModel* player, const struct Entity* e,
 			Mem_Copy(&out[i * 12], &gmats[i * 12], 12 * sizeof(float));
 		}
 	}
-	Mesh_DrawBatches(gun, player, out, 0, NULL, base);
+	Mesh_DrawBatches(gun, player, out, 0, NULL, base, chrome);
 }
 
 static void MeshModel_Draw(struct Entity* e) {
@@ -531,16 +790,22 @@ static void MeshModel_Draw(struct Entity* e) {
 	float mats[MESH_MAX_BONES * 12];
 	PackedCol base = Models.Cols[0];
 	struct MeshVariant* variant = NULL;
+	struct MeshChrome chrome;
 	struct MeshPose pose;
+	const struct MeshModel* gun = NULL;
 
 	if (!m->numVerts || !m->EvalBones) return;
 
-	Mesh_PickPose(m, e, &pose);
+	Mesh_UpdatePose(m, e, &pose);
 	m->EvalBones(m, &pose, mats);
 	if (e->FileColors && m->numRemaps) variant = Mesh_GetVariant(m, e->FileTopColor, e->FileBottomColor);
 
-	Mesh_DrawBatches(m, m, mats, e->FileBody, variant, base);
-	if (e->FileGun > 0) Mesh_DrawGun(m, e, mats, base);
+	if (e->FileGun > 0 && MeshModel_GunLookup) gun = MeshModel_GunLookup(e->FileGun - 1);
+	chrome.ok = false;
+	if (Mesh_HasChrome(m) || (gun && Mesh_HasChrome(gun))) Mesh_SetupChrome(m, e, &chrome);
+
+	Mesh_DrawBatches(m, m, mats, e->FileBody, variant, base, &chrome);
+	if (e->FileGun > 0) Mesh_DrawGun(m, e, mats, base, &chrome);
 }
 
 
@@ -610,7 +875,8 @@ static void Mesh_Measure(struct MeshModel* m, float* mn, float* mx) {
 	float mats[MESH_MAX_BONES * 12];
 	struct MeshPose pose;
 	int i, b, count = 0;
-	pose.anim = m->idleAnim; pose.time = 0.0; pose.aim = false; pose.pitch = 0.0f; pose.gaitAnim = -1; pose.gaitTime = 0.0;
+	MeshPose_Init(&pose);
+	pose.anim = m->idleAnim;
 	m->EvalBones(m, &pose, mats);
 
 	mn[0] = mn[1] = mn[2] =  1e30f;
@@ -715,6 +981,7 @@ void MeshModel_Free(struct MeshModel* m) {
 	if (m->bitmaps)  Mem_Free(m->bitmaps);
 	if (m->tex)      Mem_Free(m->tex);
 	if (m->animNames) Mem_Free(m->animNames);
+	if (m->texFlags) Mem_Free(m->texFlags);
 	if (m->boneNames) Mem_Free(m->boneNames);
 	if (m->boneParents) Mem_Free(m->boneParents);
 	Mem_Free(m);
