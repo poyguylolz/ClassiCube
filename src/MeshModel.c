@@ -928,8 +928,16 @@ void MeshModel_Finish(struct MeshModel* m) {
 
 	Mesh_Measure(m, mn, mx);
 	height = mx[1] - mn[1];
-	/* models in other units end up far too big or small. Make them human sized */
-	if (height > 0.0001f && (height < 0.4f || height > 3.5f)) {
+
+	if (m->realSize && height > 0.0001f) {
+		/* The model is the size it was made to be. Drawn so its lowest point stands on the ground (the origin of Half-Life */
+		/*  models can be at the feet or in the middle), and everything else is worked out from that: the hitbox is as tall */
+		/*  as the model is, so it matches what's seen */
+		m->visualOffsetY = -mn[1];
+		mn[1] += m->visualOffsetY; mx[1] += m->visualOffsetY;
+		if (m->eyeY > 0.0f) m->eyeY += m->visualOffsetY; /* an eye position the model gave, which is from its origin */
+	} else if (height > 0.0001f && (height < 0.4f || height > 3.5f)) {
+		/* models in other units end up far too big or small. Make them human sized */
 		scale = 1.8f / height;
 		for (i = 0; i < 9; i++) m->coord[i] *= scale;
 		m->eyeY *= scale;
@@ -941,16 +949,29 @@ void MeshModel_Finish(struct MeshModel* m) {
 	m->pick.Min.x = mn[0]; m->pick.Min.y = mn[1]; m->pick.Min.z = mn[2];
 	m->pick.Max.x = mx[0]; m->pick.Max.y = mx[1]; m->pick.Max.z = mx[2];
 
-	/* collision box: the size of the model, but not so wide that it can't fit through gaps a player could */
+	/* collision box: the size of the model */
 	w = mx[0] - mn[0];
 	if (mx[2] - mn[2] > w) w = mx[2] - mn[2];
-	if (w < 0.3f) w = 0.3f;
-	if (w > 0.9f) w = 0.9f;
-	m->size.x = w; m->size.z = w;
-	m->size.y = height < 0.5f ? 0.5f : (height > 3.0f ? 3.0f : height);
+	if (m->realSize && height > 0.0001f) {
+		/* as big as it really is (only keeping it to something the game can handle, and not so tiny it can't be hit) */
+		if (w < 0.1f) w = 0.1f;
+		if (w > 64.0f) w = 64.0f;
+		m->size.x = w; m->size.z = w;
+		m->size.y = height < 0.1f ? 0.1f : (height > 64.0f ? 64.0f : height);
+	} else {
+		/* not so wide that it can't fit through gaps a player could */
+		if (w < 0.3f) w = 0.3f;
+		if (w > 0.9f) w = 0.9f;
+		m->size.x = w; m->size.z = w;
+		m->size.y = height < 0.5f ? 0.5f : (height > 3.0f ? 3.0f : height);
+	}
 
 	m->nameY = mx[1] + 0.075f;
-	if (m->eyeY <= 0.0f) m->eyeY = mn[1] + height * 0.9f;
+	if (m->realSize && m->eyeY > mx[1]) m->eyeY = mx[1]; /* an eye position can't be above the model */
+	if (m->eyeY <= 0.0f) {
+		/* like the Half-Life player, whose eyes are 64 units up for a height of 72 */
+		m->eyeY = mn[1] + height * (m->realSize ? (64.0f / 72.0f) : 0.9f);
+	}
 
 	Mesh_CreateTextures(m);
 }

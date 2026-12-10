@@ -115,6 +115,10 @@ struct MeshModel {
 	float coord[9];
 	float nameY, eyeY;
 	float visualOffsetY; /* vertical offset applied only while drawing the mesh */
+	/* true: the units of the model are real (Half-Life's), so it's the size it's made to be, whatever that is. Its hitbox, */
+	/*  picking box, eye and name heights come from measuring it, and it's moved to stand on the ground. */
+	/* false: models in unknown units are scaled to a human height if they're far from it, and have limits on their hitbox */
+	cc_bool realSize;
 	Vec3 size;
 	struct AABB pick;
 

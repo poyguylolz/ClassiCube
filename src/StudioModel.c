@@ -36,7 +36,15 @@
 #define STUDIO_TOP_END      191
 #define STUDIO_BOTTOM_START 192
 #define STUDIO_BOTTOM_END   223
-#define STUDIO_UNITS_PER_BLOCK 40.0f
+/* The size of Half-Life models. Everything uses the same scale, so models are the size they are next to each other: a */
+/*  headcrab is small and a gargantua is huge. It's worked out from the Half-Life player (what player.mdl is the model of): */
+/*   - it has a hull of 32 x 32 x 72 units standing, with eyes 64 units up (Valve's GoldSrc dimensions) */
+/*   - player.mdl itself, measured from its own animation bounds, stands 73.3 units tall (feet at -36.1, head at +37.2) */
+/*  A standing player in ClassiCube has a hitbox 28.1 / 16 blocks tall. So 72 units are made that many blocks, and a model */
+/*  as tall as player.mdl ends up the same height as the player wearing it. */
+#define STUDIO_PLAYER_HULL_UNITS  72.0f
+#define STUDIO_PLAYER_HULL_BLOCKS (28.1f / 16.0f)
+#define STUDIO_UNITS_PER_BLOCK    (STUDIO_PLAYER_HULL_UNITS / STUDIO_PLAYER_HULL_BLOCKS)
 
 /* All reads are bounds checked, so a broken or malicious file can't read outside of the buffer. (Files are little endian) */
 static cc_bool Rd_Ok(int len, int off, int size) { return off >= 0 && size >= 0 && off <= len - size; }
@@ -1052,17 +1060,10 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 	}
 	m->eyeY = eyeZ > 0.0f ? eyeZ / STUDIO_UNITS_PER_BLOCK : 0.0f;
 
+	/* the hitbox, picking box, eye height and name height are measured from the model itself (see MeshModel_Finish), */
+	/*  and what's drawn is moved by the same amount, so what's seen is what's hit */
+	m->realSize = true;
 	MeshModel_Finish(m);
-
-	/* A Studio model is a replacement appearance, not a replacement player
-	   hitbox. Keep player collision, picking, eye, and name heights consistent
-	   with the built-in humanoid even when the mesh itself is shorter. */
-	m->size.y     = 28.1f / 16.0f;
-	m->pick.Min.y = 0.0f;
-	m->pick.Max.y = 2.0f;
-	m->eyeY       = 26.0f / 16.0f;
-	m->nameY      = 32.5f / 16.0f;
-	m->visualOffsetY = 1.0f; /* raise the MDL geometry one block without moving its hitbox */
 
 	Mem_Free(tmp.quads); Mem_Free(counts); Mem_Free(texSize);
 	if (texBuf) Mem_Free(texBuf);
