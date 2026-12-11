@@ -77,6 +77,8 @@ struct MeshGun {
 	const char* anim;  /* what the player's animations call it: "ref_aim_<anim>" is holding it */
 	const char* file;  /* the model of the gun as held by a player, in the models folder */
 	const char* file2; /* the same under another name, or NULL */
+	const char* view;  /* the model of the gun as seen by the player holding it (first person) */
+	const char* view2; /* the same under another name, or NULL */
 };
 #define MESH_NUM_GUNS 14
 const struct MeshGun* MeshGun_Get(int index);
@@ -119,6 +121,9 @@ struct MeshModel {
 	/*  picking box, eye and name heights come from measuring it, and it's moved to stand on the ground. */
 	/* false: models in unknown units are scaled to a human height if they're far from it, and have limits on their hitbox */
 	cc_bool realSize;
+	/* true: a model for first person (v_shotgun.mdl): its origin is the player's eye (x forward, y left, z up), so it's */
+	/*  drawn with its coordinates as they are, and not moved to stand on the ground */
+	cc_bool viewModel;
 	Vec3 size;
 	struct AABB pick;
 
@@ -149,6 +154,18 @@ cc_bool MeshModel_BodyShows(const struct MeshModel* m, int body, int bodyPart, i
 
 /* Set by ModelFiles: gives the model of a gun (loaded when it was chosen), or NULL if it isn't loaded. gun is 0 to MESH_NUM_GUNS - 1 */
 extern struct MeshModel* (*MeshModel_GunLookup)(int gun);
+/* Set by ModelFiles: gives the first person model of a gun, or NULL if it isn't loaded */
+extern struct MeshModel* (*MeshModel_ViewLookup)(int gun);
+
+/* The gun in the view of the player (first person). Drawn on top of everything else, with the depth cleared first so that it */
+/*  can't be inside a wall, and with the projection that's currently loaded (the held block's, which /client viewmodelfov sets). */
+/* Whether the player holds a gun that has a first person model loaded */
+cc_bool MeshModel_HasViewModel(const struct Entity* player);
+/* mv: where the camera is (the model is drawn as seen from the player's eyes, with this matrix applied to the bobbing and */
+/*  tilt of the view). col: the light the player is in. */
+void MeshModel_RenderViewModel(struct Entity* player, const struct Matrix* mv, PackedCol col);
+/* The player used the gun: plays its attack animation */
+void MeshModel_ViewModelClick(void);
 
 /* Finds an animation by (part of) its name, ignoring case. -1 if none */
 int MeshModel_FindAnim(const struct MeshModel* m, const char* name);

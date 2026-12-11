@@ -17,7 +17,12 @@ typedef cc_bool (*StudioReadFile)(void* ctx, const char* suffix, cc_uint8** data
 /* (animations stored in a missing file don't play, the others still do) */
 cc_uint32 StudioModel_MissingGroups(const struct MeshModel* m);
 
+/* flags for StudioModel_LoadEx */
+#define STUDIO_LOAD_VIEWMODEL 0x01 /* a model for first person: its origin is the eye of the player, so it isn't moved to the ground */
+
 const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read, void* ctx, const char* modelName, struct MeshModel** out);
+/* The same, with STUDIO_LOAD_ flags */
+const char* StudioModel_LoadEx(const cc_uint8* data, int len, StudioReadFile read, void* ctx, const char* modelName, int flags, struct MeshModel** out);
 
 CC_END_HEADER
 #endif

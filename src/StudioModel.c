@@ -741,7 +741,7 @@ cc_uint32 StudioModel_MissingGroups(const struct MeshModel* m) {
 	return d ? d->groupMissing : 0;
 }
 
-const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read, void* ctx, const char* modelName, struct MeshModel** out) {
+const char* StudioModel_LoadEx(const cc_uint8* data, int len, StudioReadFile read, void* ctx, const char* modelName, int flags, struct MeshModel** out) {
 	struct MeshModel* m = NULL;
 	struct StudioData* d = NULL;
 	struct StudioFile mainFile, texFile;
@@ -1062,7 +1062,8 @@ const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read,
 
 	/* the hitbox, picking box, eye height and name height are measured from the model itself (see MeshModel_Finish), */
 	/*  and what's drawn is moved by the same amount, so what's seen is what's hit */
-	m->realSize = true;
+	m->realSize  = true;
+	m->viewModel = (flags & STUDIO_LOAD_VIEWMODEL) != 0;
 	MeshModel_Finish(m);
 
 	Mem_Free(tmp.quads); Mem_Free(counts); Mem_Free(texSize);
@@ -1081,4 +1082,8 @@ fail:
 		Mem_Free(d);
 	}
 	return err ? err : "failed to load model";
+}
+
+const char* StudioModel_Load(const cc_uint8* data, int len, StudioReadFile read, void* ctx, const char* modelName, struct MeshModel** out) {
+	return StudioModel_LoadEx(data, len, read, ctx, modelName, 0, out);
 }

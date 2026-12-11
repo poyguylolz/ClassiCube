@@ -9,6 +9,7 @@
 #include "Entity.h"
 #include "Model.h"
 #include "Options.h"
+#include "MeshModel.h"
 
 cc_bool HeldBlockRenderer_Show;
 #if CC_BUILD_FPU_MODE >= CC_FPU_MODE_REDUCED
@@ -66,6 +67,22 @@ static void HeldBlockRenderer_RenderModel(void) {
 	Gfx_SetDepthTest(true);
 	/* Gfx_SetDepthWrite(true); */
 	Gfx_SetFaceCulling(false);
+}
+
+/* A Half-Life gun (/client modelgun) as seen in first person. Its model has its origin at the eye of the player, so, unlike */
+/*  the held block, it isn't moved to anywhere on the screen: it's drawn from the eye, where the model puts it. The held */
+/*  block's projection is loaded (so /client viewmodelfov changes its field of view too), and the depth is cleared first so */
+/*  that the gun is on top of everything and can't be in a wall. */
+static PackedCol HeldBlockRenderer_GetCol(struct Entity* entity);
+static void HeldBlockRenderer_RenderViewModel(void) {
+	struct Entity* p = &Entities.CurPlayer->Base;
+	struct Matrix bob, mv;
+	PackedCol col = HeldBlockRenderer_GetCol(&held_entity);
+
+	/* swaying with the walking of the player, like the held block does */
+	Matrix_Translate(&bob, -Camera.BobbingHor, -Camera.BobbingVer, -Camera.BobbingHor);
+	Matrix_Mul(&mv, &bob, &Camera.TiltM);
+	MeshModel_RenderViewModel(p, &mv, col);
 }
 
 static void SetMatrix(void) {
@@ -196,6 +213,7 @@ static PackedCol HeldBlockRenderer_GetCol(struct Entity* entity) {
 }
 
 void HeldBlockRenderer_ClickAnim(cc_bool digging) {
+	MeshModel_ViewModelClick(); /* a gun plays its attack animation */
 	/* TODO: timing still not quite right, rotate2 still not quite right */
 	HeldBlockRenderer_ResetAnim(true, digging ? 0.35 : 0.25);
 	held_swinging  = false;
@@ -267,7 +285,13 @@ void HeldBlockRenderer_Render(float delta) {
 	ResetHeldState();
 	DoAnimation(delta, lastSwingY);
 	SetBaseOffset();
-	if (!Camera.Active->isThirdPerson) HeldBlockRenderer_RenderModel();
+	if (!Camera.Active->isThirdPerson) {
+		if (MeshModel_HasViewModel(&Entities.CurPlayer->Base)) {
+			HeldBlockRenderer_RenderViewModel();
+		} else {
+			HeldBlockRenderer_RenderModel();
+		}
+	}
 
 	Gfx.View = view;
 	Gfx_LoadMatrix(MATRIX_PROJ, &Gfx.Projection);

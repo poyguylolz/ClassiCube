@@ -101,20 +101,20 @@ struct MeshModel* (*MeshModel_GunLookup)(int gun);
 /* The weapons of Half-Life's deathmatch. "anim" is what the player model's animations call them ("ref_aim_shotgun") */
 /*  and "file" is the model of the gun as held by a player */
 static const struct MeshGun mesh_guns[MESH_NUM_GUNS] = {
-	{ "crowbar",                    "crowbar",   "p_crowbar.mdl",    NULL },
-	{ "glock 9mmhandgun 9mm pistol","onehanded", "p_9mmhandgun.mdl", NULL },
-	{ "python 357 magnum",          "python",    "p_357.mdl",        "p_python.mdl" },
-	{ "9mmar mp5 smg ar",           "mp5",       "p_9mmar.mdl",      "p_mp5.mdl" },
-	{ "shotgun spas",               "shotgun",   "p_shotgun.mdl",    NULL },
-	{ "crossbow bow",               "bow",       "p_crossbow.mdl",   NULL },
-	{ "rpg rocket",                 "rpg",       "p_rpg.mdl",        NULL },
-	{ "gauss tau",                  "gauss",     "p_gauss.mdl",      NULL },
-	{ "egon gluon",                 "egon",      "p_egon.mdl",       NULL },
-	{ "hornetgun hive hgun",        "hive",      "p_hgun.mdl",       "p_hornetgun.mdl" },
-	{ "handgrenade grenade",        "grenade",   "p_grenade.mdl",    "p_handgrenade.mdl" },
-	{ "satchel",                    "satchel",   "p_satchel.mdl",    NULL },
-	{ "tripmine trip",              "trip",      "p_tripmine.mdl",   NULL },
-	{ "snark squeak",               "squeak",    "p_squeak.mdl",     NULL },
+	{ "crowbar",                    "crowbar",   "p_crowbar.mdl",    NULL,            "v_crowbar.mdl",    NULL },
+	{ "glock 9mmhandgun 9mm pistol","onehanded", "p_9mmhandgun.mdl", NULL,            "v_9mmhandgun.mdl", "v_glock.mdl" },
+	{ "python 357 magnum",          "python",    "p_357.mdl",        "p_python.mdl",  "v_357.mdl",        "v_python.mdl" },
+	{ "9mmar mp5 smg ar",           "mp5",       "p_9mmar.mdl",      "p_mp5.mdl",     "v_9mmar.mdl",      "v_mp5.mdl" },
+	{ "shotgun spas",               "shotgun",   "p_shotgun.mdl",    NULL,            "v_shotgun.mdl",    NULL },
+	{ "crossbow bow",               "bow",       "p_crossbow.mdl",   NULL,            "v_crossbow.mdl",   NULL },
+	{ "rpg rocket",                 "rpg",       "p_rpg.mdl",        NULL,            "v_rpg.mdl",        NULL },
+	{ "gauss tau",                  "gauss",     "p_gauss.mdl",      NULL,            "v_gauss.mdl",      NULL },
+	{ "egon gluon",                 "egon",      "p_egon.mdl",       NULL,            "v_egon.mdl",       NULL },
+	{ "hornetgun hive hgun",        "hive",      "p_hgun.mdl",       "p_hornetgun.mdl","v_hgun.mdl",      "v_hornetgun.mdl" },
+	{ "handgrenade grenade",        "grenade",   "p_grenade.mdl",    "p_handgrenade.mdl","v_grenade.mdl", "v_handgrenade.mdl" },
+	{ "satchel",                    "satchel",   "p_satchel.mdl",    NULL,            "v_satchel.mdl",    NULL },
+	{ "tripmine trip",              "trip",      "p_tripmine.mdl",   NULL,            "v_tripmine.mdl",   NULL },
+	{ "snark squeak",               "squeak",    "p_squeak.mdl",     NULL,            "v_squeak.mdl",     NULL },
 };
 
 void MeshPose_Init(struct MeshPose* pose) {
@@ -267,7 +267,7 @@ static void Mesh_AdvanceFrame(const struct MeshModel* m, const struct Entity* e,
 
 	if (!m->AnimInfo || !m->AnimInfo(m, anim, &info) || info.numFrames <= 1) { *frame = 0.0f; return; }
 	span  = (float)(info.numFrames - 1);
-	scale = (m->coord[1] < 0 ? -m->coord[1] : m->coord[1]) * (e->ModelScale.y > 0.0f ? e->ModelScale.y : 1.0f); /* model units to blocks */
+	scale = (m->coord[1] < 0 ? -m->coord[1] : m->coord[1]) * (e && e->ModelScale.y > 0.0f ? e->ModelScale.y : 1.0f); /* model units to blocks */
 
 	if (info.linear > 0.01f && dist > 0.0f && scale > 0.00001f) {
 		step = (dist / scale) * span / info.linear;
@@ -605,17 +605,15 @@ static CC_INLINE void Mesh_SkinVertex(const struct MeshModel* m, const float* ma
 /* Shiny ("chrome") textures aren't mapped onto the model, they're an environment map: what part of the picture is shown at */
 /*  a point depends on which way the surface faces the viewer, so it seems to reflect and shines as the model or camera moves. */
 /*  This is where the camera is, in the space of the model */
-struct MeshChrome { cc_bool ok; float cam[3], right[3], down[3]; };
+struct MeshChrome { cc_bool ok; float cam[3], right[3], down[3], fwd[3]; };
 
-static void Mesh_SetupChrome(struct MeshModel* m, struct Entity* e, struct MeshChrome* ch) {
-	struct Matrix t, mv;
+/* mv is the matrix the model is drawn with: from its own space into the camera's */
+static void Mesh_SetupChromeMV(const struct Matrix* mvp, struct MeshChrome* ch) {
+	const struct Matrix mv = *mvp;
 	float r[9], inv[9], det, l;
 	int i, j;
 	ch->ok = false;
 
-	/* the matrix the model is being drawn with: from its own space into the camera's */
-	Model_GetEntityTransform(&m->model, e, &t);
-	Matrix_Mul(&mv, &t, &Gfx.View);
 	r[0] = mv.row1.x; r[1] = mv.row1.y; r[2] = mv.row1.z;
 	r[3] = mv.row2.x; r[4] = mv.row2.y; r[5] = mv.row2.z;
 	r[6] = mv.row3.x; r[7] = mv.row3.y; r[8] = mv.row3.z;
@@ -634,10 +632,11 @@ static void Mesh_SetupChrome(struct MeshModel* m, struct Entity* e, struct MeshC
 		ch->cam[j] = -(mv.row4.x * inv[j] + mv.row4.y * inv[3 + j] + mv.row4.z * inv[6 + j]);
 		ch->right[j] = inv[j];
 		ch->down[j]  = -inv[3 + j];
+		ch->fwd[j]   = -inv[6 + j]; /* the camera looks along its own -z */
 	}
-	for (i = 0; i < 2; i++)
+	for (i = 0; i < 3; i++)
 	{
-		float* v = i == 0 ? ch->right : ch->down;
+		float* v = i == 0 ? ch->right : (i == 1 ? ch->down : ch->fwd);
 		l = Math_SqrtF(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 		if (l < 0.000001f) return;
 		v[0] /= l; v[1] /= l; v[2] /= l;
@@ -648,6 +647,13 @@ static void Mesh_SetupChrome(struct MeshModel* m, struct Entity* e, struct MeshC
 /* The two directions that the shiny texture's coordinates measure from, for the bone a normal is attached to. Like */
 /*  Half-Life's: both are at right angles to the direction from the camera to the bone. The first one points down the screen */
 /*  and the second to the left of it, which is why the reflection is the way round that Half-Life has it. */
+static void Mesh_SetupChrome(struct MeshModel* m, struct Entity* e, struct MeshChrome* ch) {
+	struct Matrix t, mv;
+	Model_GetEntityTransform(&m->model, e, &t);
+	Matrix_Mul(&mv, &t, &Gfx.View);
+	Mesh_SetupChromeMV(&mv, ch);
+}
+
 static void Mesh_ChromeBone(const struct MeshModel* coordModel, const float* mats, const struct MeshChrome* ch, int bone,
 							float* up, float* right) {
 	struct MeshVertex origin;
@@ -661,7 +667,7 @@ static void Mesh_ChromeBone(const struct MeshModel* coordModel, const float* mat
 
 	tmp[0] = px - ch->cam[0]; tmp[1] = py - ch->cam[1]; tmp[2] = pz - ch->cam[2];
 	l = Math_SqrtF(tmp[0] * tmp[0] + tmp[1] * tmp[1] + tmp[2] * tmp[2]);
-	if (l < 0.000001f) { tmp[0] = 0.0f; tmp[1] = 0.0f; tmp[2] = -1.0f; l = 1.0f; }
+	if (l < 0.000001f) { tmp[0] = ch->fwd[0]; tmp[1] = ch->fwd[1]; tmp[2] = ch->fwd[2]; l = 1.0f; } /* the bone is at the camera: use where it looks */
 	for (i = 0; i < 3; i++) tmp[i] /= l;
 
 	for (i = 0; i < 2; i++)
@@ -810,6 +816,113 @@ static void MeshModel_Draw(struct Entity* e) {
 
 
 /*########################################################################################################################*
+*---------------------------------------------------------First person gun------------------------------------------------*
+*#########################################################################################################################*/
+struct MeshModel* (*MeshModel_ViewLookup)(int gun);
+
+/* What the gun in the player's hands is doing. There's only ever one player looking at one gun */
+static struct {
+	int gun;                    /* the gun it's for (index + 1), 0 = none yet */
+	struct EntityMdlAnim st;
+	int oneShot1;               /* an animation that plays once, drawing the gun or using it, + 1. 0 = none */
+	cc_bool restart, attack;
+} mesh_view;
+
+/* the gun's first person model */
+static struct MeshModel* Mesh_ViewOf(const struct Entity* e) {
+	struct MeshModel* m;
+	if (e->FileGun <= 0 || !MeshModel_ViewLookup) return NULL;
+	m = MeshModel_ViewLookup(e->FileGun - 1);
+	return (m && m->numVerts && m->EvalBones && m->AnimInfo) ? m : NULL;
+}
+
+cc_bool MeshModel_HasViewModel(const struct Entity* e) { return Mesh_ViewOf(e) != NULL; }
+
+void MeshModel_ViewModelClick(void) { mesh_view.attack = true; }
+
+/* Plays like Half-Life's first person guns: the gun is drawn when it's taken out, then idles, then plays its attack */
+/*  animation when used, and goes back to idling. Animations blend into each other like they do for everything else */
+static void Mesh_ViewPose(struct MeshModel* m, int gun, struct MeshPose* pose) {
+	struct EntityMdlAnim* st = &mesh_view.st;
+	struct MeshAnimInfo info;
+	double now = Game.Time;
+	float dt, mix;
+	int target, a;
+
+	MeshPose_Init(pose);
+	pose->time = now;
+
+	if (gun != mesh_view.gun) {
+		/* a different gun: it gets drawn */
+		Mem_Set(&mesh_view, 0, sizeof(mesh_view));
+		mesh_view.gun = gun;
+		a = Mesh_FindAny(m, "draw", "deploy", "pullout");
+		if (a >= 0) mesh_view.oneShot1 = a + 1;
+	}
+	if (mesh_view.attack) {
+		mesh_view.attack = false;
+		a = Mesh_FindAny(m, "attack1", "fire1", "shoot");
+		if (a < 0) a = Mesh_FindAny(m, "fire", "throw1", "attack");
+		if (a >= 0) { mesh_view.oneShot1 = a + 1; mesh_view.restart = true; }
+	}
+
+	/* an animation that plays once is over when it has played all of its frames, and then the gun idles again */
+	if (mesh_view.oneShot1 && !mesh_view.restart && st->started && st->seq == mesh_view.oneShot1 - 1 && m->AnimInfo(m, st->seq, &info)) {
+		float length = info.fps > 0.0f ? (float)(info.numFrames - 1) / info.fps : 0.0f;
+		if ((float)(now - st->seqStart) >= length) mesh_view.oneShot1 = 0;
+	}
+	target = mesh_view.oneShot1 ? mesh_view.oneShot1 - 1 : m->idleAnim;
+
+	dt = st->started ? (float)(now - st->lastTime) : 0.0f;
+	if (dt < 0.0f) dt = 0.0f;
+	if (dt > 0.25f) dt = 0.25f;
+	st->lastTime = now;
+
+	if (!st->started || st->seq >= m->numAnims) {
+		st->started = true; st->seq = (short)target; st->prevSeq = -1; st->frame = 0.0f; st->seqStart = now;
+	}
+	if (target != st->seq || mesh_view.restart) {
+		st->prevSeq = st->seq; st->prevFrame = st->frame;
+		st->seq = (short)target; st->frame = 0.0f; st->seqStart = now;
+		mesh_view.restart = false;
+	}
+	Mesh_AdvanceFrame(m, NULL, st->seq, &st->frame, dt, 0.0f, 1.0f);
+
+	pose->anim = st->seq; pose->frame = st->frame;
+	mix = 1.0f - (float)(now - st->seqStart) / MESH_BLEND_TIME;
+	if (st->prevSeq >= 0 && mix > 0.0f) { pose->prevAnim = st->prevSeq; pose->prevFrame = st->prevFrame; pose->prevMix = mix; }
+}
+
+void MeshModel_RenderViewModel(struct Entity* e, const struct Matrix* mv, PackedCol col) {
+	struct MeshModel* m = Mesh_ViewOf(e);
+	float mats[MESH_MAX_BONES * 12];
+	struct MeshChrome chrome;
+	struct MeshPose pose;
+	if (!m) return;
+
+	Mesh_ViewPose(m, e->FileGun, &pose);
+	m->EvalBones(m, &pose, mats);
+
+	/* In front of everything else: whatever was drawn before (the world, other players) is forgotten about as far as */
+	/*  depth goes, so the gun is never behind or inside a wall. (The gun's own parts still hide each other.) */
+	Gfx_ClearBuffers(GFX_BUFFER_DEPTH);
+	Gfx_SetVertexFormat(VERTEX_FORMAT_TEXTURED);
+	Gfx_SetFaceCulling(false);
+	Gfx_SetDepthTest(true);
+	Gfx_SetDepthWrite(true);
+	Gfx_SetAlphaTest(true);
+	Gfx_LoadMatrix(MATRIX_VIEW, mv);
+
+	chrome.ok = false;
+	if (Mesh_HasChrome(m)) Mesh_SetupChromeMV(mv, &chrome);
+	Mesh_DrawBatches(m, m, mats, 0, NULL, col, &chrome);
+
+	Gfx_SetAlphaTest(false);
+	Gfx_LoadMatrix(MATRIX_VIEW, &Gfx.View);
+}
+
+
+/*########################################################################################################################*
 *----------------------------------------------------------Model hooks----------------------------------------------------*
 *#########################################################################################################################*/
 static void MeshModel_MakeParts(void) { }
@@ -933,9 +1046,11 @@ void MeshModel_Finish(struct MeshModel* m) {
 		/* The model is the size it was made to be. Drawn so its lowest point stands on the ground (the origin of Half-Life */
 		/*  models can be at the feet or in the middle), and everything else is worked out from that: the hitbox is as tall */
 		/*  as the model is, so it matches what's seen */
-		m->visualOffsetY = -mn[1];
-		mn[1] += m->visualOffsetY; mx[1] += m->visualOffsetY;
-		if (m->eyeY > 0.0f) m->eyeY += m->visualOffsetY; /* an eye position the model gave, which is from its origin */
+		if (!m->viewModel) { /* (a model for first person has its origin at the eye, and stays where it is) */
+			m->visualOffsetY = -mn[1];
+			mn[1] += m->visualOffsetY; mx[1] += m->visualOffsetY;
+			if (m->eyeY > 0.0f) m->eyeY += m->visualOffsetY; /* an eye position the model gave, which is from its origin */
+		}
 	} else if (height > 0.0001f && (height < 0.4f || height > 3.5f)) {
 		/* models in other units end up far too big or small. Make them human sized */
 		scale = 1.8f / height;
