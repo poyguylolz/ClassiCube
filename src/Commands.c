@@ -25,6 +25,7 @@
 #include "Audio.h"
 #include "FakePlayer.h"
 #include "ModelFiles.h"
+#include "WeaponFx.h"
 #include "Model.h"
 
 #define COMMANDS_PREFIX "/client"
@@ -339,6 +340,21 @@ static void ModelGun_Execute(const cc_string* args, int argsCount) {
 	static const cc_string empty = String_FromConst("");
 	ModelFile_GunCommand(&Entities.CurPlayer->Base, argsCount ? args : &empty);
 }
+
+static void GunFx_Execute(const cc_string* args, int argsCount) {
+	static const cc_string empty = String_FromConst("");
+	WeaponFx_Command(argsCount ? args : &empty);
+}
+
+static struct ChatCommand GunFxCommand = {
+	"GunFx", GunFx_Execute,
+	COMMAND_FLAG_SINGLEPLAYER_ONLY | COMMAND_FLAG_UNSPLIT_ARGS,
+	{
+		"&a/client gunfx [on|off]",
+		"&eTurns the sounds and effects of the guns from &a/client modelgun&e on or off, and shows",
+		"&ewhich sounds (from audio/weapons/) were found.",
+	}
+};
 
 static struct ChatCommand ModelGunCommand = {
 	"ModelGun", ModelGun_Execute,
@@ -1808,6 +1824,7 @@ static void OnInit(void) {
 	Commands_Register(&ModelBodyCommand);
 	Commands_Register(&ModelColorCommand);
 	Commands_Register(&ModelGunCommand);
+	Commands_Register(&GunFxCommand);
 	Commands_Register(&SkinCommand);
 	Commands_Register(&TeleportCommand);
 	Commands_Register(&ClearDeniedCommand);

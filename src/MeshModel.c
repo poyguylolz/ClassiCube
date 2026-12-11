@@ -201,6 +201,9 @@ struct MeshChoice {
 	cc_bool automatic;   /* false when the animation was picked by hand */
 };
 
+/* The player has just used the gun: the upper body of the player model does its "ref_shoot_<gun>" animation (third person) */
+static struct { double time; int serial; } mesh_shot;
+
 static void Mesh_Choose(struct MeshModel* m, struct Entity* e, struct MeshChoice* c) {
 	float dy, speed, vspeed;
 	cc_bool swimming, moving;
@@ -237,6 +240,15 @@ static void Mesh_Choose(struct MeshModel* m, struct Entity* e, struct MeshChoice
 		gun = e->FileGun - 1;
 		a   = (gun >= 0 && gun < MESH_NUM_GUNS) ? m->gunAim[gun] : -1;
 		if (a < 0) a = m->idleAnim;
+
+		/* just fired: the shooting animation plays once, and then it's back to aiming */
+		if (gun >= 0 && gun < MESH_NUM_GUNS && m->gunShoot[gun] >= 0 && mesh_shot.serial && e == &Entities.CurPlayer->Base) {
+			struct MeshAnimInfo info;
+			if (m->AnimInfo && m->AnimInfo(m, m->gunShoot[gun], &info) && info.fps > 0.0f) {
+				float length = (float)(info.numFrames - 1) / info.fps;
+				if (Game.Time - mesh_shot.time < (double)length) a = m->gunShoot[gun];
+			}
+		}
 
 		gait = m->deepIdleAnim >= 0 ? m->deepIdleAnim : m->idleAnim;
 		if (speed > 6.5f && m->runAnim >= 0)       gait = m->runAnim;
@@ -348,10 +360,12 @@ static void Mesh_UpdatePose(struct MeshModel* m, struct Entity* e, struct MeshPo
 		st->seq = (short)c.anim; st->gait = (short)c.gait; st->prevSeq = -1; st->prevGait = -1;
 		st->frame = st->gaitFrame = 0.0f; st->seqStart = st->gaitStart = now; st->gaitYaw = 0.0f;
 	}
-	if (c.anim != st->seq) {
+	if (c.anim != st->seq || (e == &Entities.CurPlayer->Base && st->shotSerial != mesh_shot.serial && mesh_shot.serial && e->FileGun > 0 &&
+		c.anim == m->gunShoot[e->FileGun - 1])) {
 		st->prevSeq = st->seq; st->prevFrame = st->frame;
 		st->seq = (short)c.anim; st->frame = 0.0f; st->seqStart = now;
 	}
+	if (e == &Entities.CurPlayer->Base) st->shotSerial = mesh_shot.serial;
 	if (c.gait != st->gait) {
 		struct MeshAnimInfo from, to;
 		float phase = 0.0f;
@@ -819,13 +833,21 @@ static void MeshModel_Draw(struct Entity* e) {
 *---------------------------------------------------------First person gun------------------------------------------------*
 *#########################################################################################################################*/
 struct MeshModel* (*MeshModel_ViewLookup)(int gun);
+void  (*MeshModel_ViewEvent)(int gun, int event, const char* options);
+void  (*MeshModel_ViewDraw)(int gun);
+float (*MeshModel_ViewLight)(void);
+void  (*MeshModel_ViewOverlay)(const struct Matrix* mv);
 
 /* What the gun in the player's hands is doing. There's only ever one player looking at one gun */
 static struct {
 	int gun;                    /* the gun it's for (index + 1), 0 = none yet */
 	struct EntityMdlAnim st;
 	int oneShot1;               /* an animation that plays once, drawing the gun or using it, + 1. 0 = none */
-	cc_bool restart, attack;
+	cc_bool restart, attack, attackHit;
+	int swing;                  /* the crowbar swings differently each time */
+	double stamp;               /* when it was last updated (Game.Time), so that happens once a frame */
+	struct MeshModel* model;    /* the model that was updated, and the bone matrices of its pose */
+	float mats[MESH_MAX_BONES * 12];
 } mesh_view;
 
 /* the gun's first person model */
@@ -838,7 +860,47 @@ static struct MeshModel* Mesh_ViewOf(const struct Entity* e) {
 
 cc_bool MeshModel_HasViewModel(const struct Entity* e) { return Mesh_ViewOf(e) != NULL; }
 
-void MeshModel_ViewModelClick(void) { mesh_view.attack = true; }
+void MeshModel_ViewModelAttack(cc_bool hit) {
+	mesh_view.attack = true; mesh_view.attackHit = hit;
+	mesh_shot.time = Game.Time; mesh_shot.serial++;
+	if (!mesh_shot.serial) mesh_shot.serial = 1;
+}
+void MeshModel_ViewModelClick(void) { MeshModel_ViewModelAttack(false); }
+
+/* Which animation is the attack. Most guns have one ("shoot", "fire1"...), but the crowbar swings three different ways, and */
+/*  has different animations for hitting something and for missing */
+static int Mesh_ViewAttackAnim(struct MeshModel* m, int gun, cc_bool hit) {
+	static const char* const hitNames[3]  = { "attack1", "attack2", "attack3" };
+	static const char* const missNames[3] = { "attack1miss", "attack2miss", "attack3miss" };
+	int a = -1, n;
+
+	if (gun == 0) {
+		n = mesh_view.swing++ % 3;
+		a = hit ? Mesh_FindAny(m, hitNames[n], NULL, NULL) : Mesh_FindAny(m, missNames[n], hitNames[n], NULL);
+		if (a >= 0) return a;
+	}
+	a = Mesh_FindAny(m, "attack1", "fire1", "shoot");
+	if (a < 0) a = Mesh_FindAny(m, "fire", "throw1", "attack");
+	return a;
+}
+
+/* Tells WeaponFx about the events that the animation passed between two frames (from is -1 when it has just started) */
+static void Mesh_ViewEvents(const struct MeshModel* m, int gun, int seq, float from, float to) {
+	int i;
+	if (!m->numEvents || !MeshModel_ViewEvent) return;
+
+	for (i = 0; i < m->numEvents; i++)
+	{
+		const struct MeshEvent* ev = &m->events[i];
+		float f = (float)ev->frame;
+		cc_bool passed;
+		if (ev->anim != seq) continue;
+
+		/* going back to the start means it went round (a looping animation), so the events at the end and the start both passed */
+		passed = (to >= from) ? (f > from && f <= to) : (f > from || f <= to);
+		if (passed) MeshModel_ViewEvent(gun, ev->event, ev->options);
+	}
+}
 
 /* Plays like Half-Life's first person guns: the gun is drawn when it's taken out, then idles, then plays its attack */
 /*  animation when used, and goes back to idling. Animations blend into each other like they do for everything else */
@@ -846,7 +908,7 @@ static void Mesh_ViewPose(struct MeshModel* m, int gun, struct MeshPose* pose) {
 	struct EntityMdlAnim* st = &mesh_view.st;
 	struct MeshAnimInfo info;
 	double now = Game.Time;
-	float dt, mix;
+	float dt, mix, from;
 	int target, a;
 
 	MeshPose_Init(pose);
@@ -858,11 +920,11 @@ static void Mesh_ViewPose(struct MeshModel* m, int gun, struct MeshPose* pose) {
 		mesh_view.gun = gun;
 		a = Mesh_FindAny(m, "draw", "deploy", "pullout");
 		if (a >= 0) mesh_view.oneShot1 = a + 1;
+		if (MeshModel_ViewDraw) MeshModel_ViewDraw(gun - 1);
 	}
 	if (mesh_view.attack) {
 		mesh_view.attack = false;
-		a = Mesh_FindAny(m, "attack1", "fire1", "shoot");
-		if (a < 0) a = Mesh_FindAny(m, "fire", "throw1", "attack");
+		a = Mesh_ViewAttackAnim(m, gun - 1, mesh_view.attackHit);
 		if (a >= 0) { mesh_view.oneShot1 = a + 1; mesh_view.restart = true; }
 	}
 
@@ -878,30 +940,75 @@ static void Mesh_ViewPose(struct MeshModel* m, int gun, struct MeshPose* pose) {
 	if (dt > 0.25f) dt = 0.25f;
 	st->lastTime = now;
 
+	from = st->frame;
 	if (!st->started || st->seq >= m->numAnims) {
 		st->started = true; st->seq = (short)target; st->prevSeq = -1; st->frame = 0.0f; st->seqStart = now;
+		from = -1.0f;
 	}
 	if (target != st->seq || mesh_view.restart) {
 		st->prevSeq = st->seq; st->prevFrame = st->frame;
 		st->seq = (short)target; st->frame = 0.0f; st->seqStart = now;
 		mesh_view.restart = false;
+		from = -1.0f;
 	}
 	Mesh_AdvanceFrame(m, NULL, st->seq, &st->frame, dt, 0.0f, 1.0f);
+	Mesh_ViewEvents(m, gun - 1, st->seq, from, st->frame);
 
 	pose->anim = st->seq; pose->frame = st->frame;
 	mix = 1.0f - (float)(now - st->seqStart) / MESH_BLEND_TIME;
 	if (st->prevSeq >= 0 && mix > 0.0f) { pose->prevAnim = st->prevSeq; pose->prevFrame = st->prevFrame; pose->prevMix = mix; }
 }
 
-void MeshModel_RenderViewModel(struct Entity* e, const struct Matrix* mv, PackedCol col) {
+void MeshModel_UpdateViewModel(struct Entity* e) {
 	struct MeshModel* m = Mesh_ViewOf(e);
-	float mats[MESH_MAX_BONES * 12];
-	struct MeshChrome chrome;
 	struct MeshPose pose;
-	if (!m) return;
+
+	if (!m) { mesh_view.gun = 0; mesh_view.model = NULL; return; }
+	if (mesh_view.model == m && mesh_view.stamp == Game.Time) return;
 
 	Mesh_ViewPose(m, e->FileGun, &pose);
-	m->EvalBones(m, &pose, mats);
+	m->EvalBones(m, &pose, mesh_view.mats);
+	mesh_view.model = m;
+	mesh_view.stamp = Game.Time;
+}
+
+cc_bool MeshModel_ViewAttachment(int index, Vec3* pos) {
+	const struct MeshModel* m = mesh_view.model;
+	const struct MeshAttach* a;
+	const float *b, *c;
+	float x, y, z;
+	if (!m || !m->attach || index < 0 || index >= m->numAttach) return false;
+
+	a = &m->attach[index];
+	b = &mesh_view.mats[a->bone * 12];
+	c = m->coord;
+	x = b[0]*a->x + b[1]*a->y + b[2]*a->z + b[3];
+	y = b[4]*a->x + b[5]*a->y + b[6]*a->z + b[7];
+	z = b[8]*a->x + b[9]*a->y + b[10]*a->z + b[11];
+	pos->x = c[0]*x + c[1]*y + c[2]*z;
+	pos->y = c[3]*x + c[4]*y + c[5]*z;
+	pos->z = c[6]*x + c[7]*y + c[8]*z;
+	return true;
+}
+
+static PackedCol Mesh_Brighten(PackedCol col, float t) {
+	int r = PackedCol_R(col), g = PackedCol_G(col), b = PackedCol_B(col);
+	r += (int)((255 - r) * t); g += (int)((255 - g) * t); b += (int)((255 - b) * t);
+	return PackedCol_Make(r, g, b, PackedCol_A(col));
+}
+
+void MeshModel_RenderViewModel(struct Entity* e, const struct Matrix* mv, PackedCol col) {
+	struct MeshModel* m = Mesh_ViewOf(e);
+	struct MeshChrome chrome;
+	float light;
+	if (!m) return;
+
+	MeshModel_UpdateViewModel(e);
+	if (mesh_view.model != m) return;
+
+	/* the muzzle flash lights the gun up for a moment */
+	light = MeshModel_ViewLight ? MeshModel_ViewLight() : 0.0f;
+	if (light > 0.0f) col = Mesh_Brighten(col, light > 1.0f ? 1.0f : light);
 
 	/* In front of everything else: whatever was drawn before (the world, other players) is forgotten about as far as */
 	/*  depth goes, so the gun is never behind or inside a wall. (The gun's own parts still hide each other.) */
@@ -915,7 +1022,10 @@ void MeshModel_RenderViewModel(struct Entity* e, const struct Matrix* mv, Packed
 
 	chrome.ok = false;
 	if (Mesh_HasChrome(m)) Mesh_SetupChromeMV(mv, &chrome);
-	Mesh_DrawBatches(m, m, mats, 0, NULL, col, &chrome);
+	Mesh_DrawBatches(m, m, mesh_view.mats, 0, NULL, col, &chrome);
+
+	/* muzzle flashes and the like, drawn in the same space as the gun */
+	if (MeshModel_ViewOverlay) MeshModel_ViewOverlay(mv);
 
 	Gfx_SetAlphaTest(false);
 	Gfx_LoadMatrix(MATRIX_VIEW, &Gfx.View);
@@ -1037,6 +1147,11 @@ void MeshModel_Finish(struct MeshModel* m) {
 		String_AppendConst(&str, "ref_aim_"); String_AppendConst(&str, mesh_guns[i].anim);
 		name[str.length] = '\0';
 		m->gunAim[i] = (short)(m->isPlayer ? MeshModel_FindAnim(m, name) : -1);
+
+		str.length = 0;
+		String_AppendConst(&str, "ref_shoot_"); String_AppendConst(&str, mesh_guns[i].anim);
+		name[str.length] = '\0';
+		m->gunShoot[i] = (short)(m->isPlayer ? MeshModel_FindAnim(m, name) : -1);
 	}
 
 	Mesh_Measure(m, mn, mx);
@@ -1120,5 +1235,8 @@ void MeshModel_Free(struct MeshModel* m) {
 	if (m->texFlags) Mem_Free(m->texFlags);
 	if (m->boneNames) Mem_Free(m->boneNames);
 	if (m->boneParents) Mem_Free(m->boneParents);
+	if (mesh_view.model == m) mesh_view.model = NULL;
+	if (m->events) Mem_Free(m->events);
+	if (m->attach) Mem_Free(m->attach);
 	Mem_Free(m);
 }

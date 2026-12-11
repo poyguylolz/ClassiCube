@@ -240,6 +240,9 @@
     <ClInclude Include="HeldBlockRenderer.h">
       <Filter>Header Files\Rendering</Filter>
     </ClInclude>
+    <ClInclude Include="WeaponFx.h">
+      <Filter>Header Files\Rendering</Filter>
+    </ClInclude>
     <ClInclude Include="Physics.h">
       <Filter>Header Files\Math</Filter>
     </ClInclude>
@@ -471,6 +474,9 @@
       <Filter>Source Files\Entities</Filter>
     </ClCompile>
     <ClCompile Include="HeldBlockRenderer.c">
+      <Filter>Source Files\Rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="WeaponFx.c">
       <Filter>Source Files\Rendering</Filter>
     </ClCompile>
     <ClCompile Include="Physics.c">

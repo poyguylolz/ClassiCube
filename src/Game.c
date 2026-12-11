@@ -30,6 +30,7 @@
 #include "AxisLinesRenderer.h"
 #include "EnvRenderer.h"
 #include "HeldBlockRenderer.h"
+#include "WeaponFx.h"
 #include "SelOutlineRenderer.h"
 #include "Menus.h"
 #include "Audio.h"
@@ -437,6 +438,7 @@ static void Game_Load(void) {
 	/* Gfx_SetDepthWrite(true) */
 	Game_AddComponent(&SelOutlineRenderer_Component);
 	Game_AddComponent(&Audio_Component);
+	Game_AddComponent(&WeaponFx_Component);
 	Game_AddComponent(&AxisLinesRenderer_Component);
 	Game_AddComponent(&Formats_Component);
 	Game_AddComponent(&EntityRenderers_Component);
@@ -534,6 +536,7 @@ static void Render3DFrame(float delta, float t) {
 
 	Selections_Render();
 	EntityNames_RenderHovered();
+	WeaponFx_Render(delta);
 	if (!Game_HideGui) HeldBlockRenderer_Render(delta);
 }
 

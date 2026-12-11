@@ -891,6 +891,46 @@ const char* StudioModel_LoadEx(const cc_uint8* data, int len, StudioReadFile rea
 		seq->valid = true;
 	}
 
+	/* ---- events (sounds, muzzle flashes) and attachments (muzzle, shell eject) ---- */
+	{
+		int total = 0, n, evOff, a, numAttach = RdI32(d->buf, len, 212), attachIndex = RdI32(d->buf, len, 216);
+		for (i = 0; i < numSeq; i++)
+		{
+			n = RdI32(d->buf, len, seqIndex + i * STUDIO_SEQ_SIZE + 48);
+			if (n > 0 && n <= 64) total += n;
+		}
+		if (total > 0 && total <= 8192) m->events = (struct MeshEvent*)Mem_TryAllocCleared(total, sizeof(struct MeshEvent));
+		for (i = 0; i < numSeq && m->events; i++)
+		{
+			int off = seqIndex + i * STUDIO_SEQ_SIZE;
+			n     = RdI32(d->buf, len, off + 48);
+			evOff = RdI32(d->buf, len, off + 52);
+			if (n <= 0 || n > 64 || !Rd_Ok(len, evOff, n * 76)) continue;
+
+			for (j = 0; j < n && m->numEvents < total; j++)
+			{
+				struct MeshEvent* ev = &m->events[m->numEvents++];
+				ev->anim  = (short)i;
+				ev->frame = (short)RdI32(d->buf, len, evOff + j * 76);
+				ev->event = RdI32(d->buf, len, evOff + j * 76 + 4);
+				RdStr(d->buf, len, evOff + j * 76 + 12, ev->options, MESH_EVENT_OPTIONS);
+			}
+		}
+
+		if (numAttach > 0 && numAttach <= 16 && Rd_Ok(len, attachIndex, numAttach * 88)) {
+			m->attach = (struct MeshAttach*)Mem_TryAllocCleared(numAttach, sizeof(struct MeshAttach));
+			for (a = 0; a < numAttach && m->attach; a++)
+			{
+				int ao = attachIndex + a * 88, bone = RdI32(d->buf, len, ao + 32 + 4);
+				m->attach[a].bone = (short)((bone >= 0 && bone < numBones) ? bone : 0);
+				m->attach[a].x = RdF32(d->buf, len, ao + 40);
+				m->attach[a].y = RdF32(d->buf, len, ao + 44);
+				m->attach[a].z = RdF32(d->buf, len, ao + 48);
+				m->numAttach = a + 1;
+			}
+		}
+	}
+
 	/* ---- textures: in the model, or in <model>T.mdl ---- */
 	texFile = mainFile;
 	if (mainFile.numTextures == 0 && read) {

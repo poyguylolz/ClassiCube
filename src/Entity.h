@@ -115,6 +115,7 @@ struct EntityMdlAnim {
 	float frame, prevFrame, gaitFrame, prevGaitFrame;
 	double seqStart, gaitStart;       /* when the current animations started */
 	float gaitYaw;                    /* where the legs point, in degrees from where the body faces (positive = left) */
+	int shotSerial;                  /* which of the local player's shots the animation has already started for */
 };
 
 struct Entity {

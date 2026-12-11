@@ -1,4 +1,5 @@
 #include "HeldBlockRenderer.h"
+#include "WeaponFx.h"
 #include "Block.h"
 #include "Game.h"
 #include "Inventory.h"
@@ -213,7 +214,8 @@ static PackedCol HeldBlockRenderer_GetCol(struct Entity* entity) {
 }
 
 void HeldBlockRenderer_ClickAnim(cc_bool digging) {
-	MeshModel_ViewModelClick(); /* a gun plays its attack animation */
+	/* A gun is used when the break key is pressed: it plays its attack animation, its sound and its effects */
+	if (digging) WeaponFx_Fire();
 	/* TODO: timing still not quite right, rotate2 still not quite right */
 	HeldBlockRenderer_ResetAnim(true, digging ? 0.35 : 0.25);
 	held_swinging  = false;

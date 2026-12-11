@@ -13,6 +13,7 @@
 #include "Picking.h"
 #include "Platform.h"
 #include "Protocol.h"
+#include "WeaponFx.h"
 
 #define MATH_PIseperatefromother 3.1415926535897931f
 #define MATH_DEG2RADseperatefromother (MATH_PIseperatefromother / 180.0f)
@@ -61,6 +62,9 @@ static void PerspectiveCamera_GetProjection(struct Matrix* proj) {
 static void PerspectiveCamera_GetView(struct Matrix* mat) {
 	Vec3 pos = Camera.CurrentPos;
 	Vec2 rot = Camera.Active->GetOrientation();
+
+	/* the kick of a gun, or a nearby explosion, tilts the view for a moment (but not where you aim) */
+	if (!Camera.Active->isThirdPerson) rot.y += WeaponFx_ViewPunch();
 
 	Matrix_LookRot(mat, pos, rot);
 	if (Game_ViewBobbing) Matrix_MulBy(mat, &Camera.TiltM);

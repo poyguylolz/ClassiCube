@@ -81,6 +81,13 @@ struct MeshGun {
 	const char* view2; /* the same under another name, or NULL */
 };
 #define MESH_NUM_GUNS 14
+
+/* An event of an animation (Half-Life "AE_" events): at frame 'frame' of animation 'anim', something should happen. */
+/*  5001/5011/5021/5031 = muzzle flash at attachment 0/1/2/3, 5002 = sparks, 5004 = play the sound named in options */
+#define MESH_EVENT_OPTIONS 64
+struct MeshEvent { short anim; short frame; int event; char options[MESH_EVENT_OPTIONS]; };
+/* A point on a bone (Half-Life "attachment"): where a gun's muzzle is, where its shells come out */
+struct MeshAttach { short bone; float x, y, z; };
 const struct MeshGun* MeshGun_Get(int index);
 /* Finds a gun by one of its names, ignoring case. -1 if there isn't one */
 int MeshGun_Find(const cc_string* name);
@@ -112,6 +119,11 @@ struct MeshModel {
 	/* Half-Life deathmatch player model: the upper body aims ("ref_aim_<gun>") while the legs do their own animation */
 	cc_bool isPlayer;
 	short gunAim[MESH_NUM_GUNS]; /* "ref_aim_<gun>" animation for each gun, -1 if there isn't one */
+	short gunShoot[MESH_NUM_GUNS]; /* "ref_shoot_<gun>" animation for each gun, -1 if there isn't one */
+
+	/* optional: animation events and attachments (Half-Life models) */
+	struct MeshEvent* events; int numEvents;
+	struct MeshAttach* attach; int numAttach;
 
 	/* 3x3 matrix applied after skinning, to turn the file's coordinates into ClassiCube's (and scale them to blocks) */
 	float coord[9];
@@ -166,6 +178,24 @@ cc_bool MeshModel_HasViewModel(const struct Entity* player);
 void MeshModel_RenderViewModel(struct Entity* player, const struct Matrix* mv, PackedCol col);
 /* The player used the gun: plays its attack animation */
 void MeshModel_ViewModelClick(void);
+/* Like ViewModelClick, but says whether the attack was a hit (a crowbar picks a different swing for hitting and missing) */
+void MeshModel_ViewModelAttack(cc_bool hit);
+/* Moves the animation of the gun in the player's hands on, and tells MeshModel_ViewEvent about the events it passes. */
+/*  This is called every frame, whether the gun is drawn (first person) or not (third person), so sounds and effects play */
+/*  in both. Doing it more than once in a frame does nothing. */
+void MeshModel_UpdateViewModel(struct Entity* player);
+/* Where an attachment of the gun in the player's hands is, as of the last update: relative to the eye, x forward, y left, z up */
+/*  (the model's own coordinates, so the same space it's drawn in). Returns false if there's no such attachment */
+cc_bool MeshModel_ViewAttachment(int index, Vec3* pos);
+/* Set by WeaponFx: called when the animation of the player's gun passes an event. gun is 0 to MESH_NUM_GUNS - 1 */
+extern void (*MeshModel_ViewEvent)(int gun, int event, const char* options);
+/* Set by WeaponFx: called when the gun is taken out (chosen with /modelgun) */
+extern void (*MeshModel_ViewDraw)(int gun);
+/* How much to brighten the gun for the muzzle flash: 0 = not at all, 1 = fully lit. Set by WeaponFx */
+extern float (*MeshModel_ViewLight)(void);
+/* Called after the gun has been drawn, with the view matrix it was drawn with still loaded, so effects can be drawn in the same */
+/*  space (muzzle flashes). Set by WeaponFx */
+extern void (*MeshModel_ViewOverlay)(const struct Matrix* mv);
 
 /* Finds an animation by (part of) its name, ignoring case. -1 if none */
 int MeshModel_FindAnim(const struct MeshModel* m, const char* name);
