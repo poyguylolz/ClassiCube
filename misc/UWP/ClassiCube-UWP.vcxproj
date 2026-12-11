@@ -257,6 +257,7 @@
     <ClCompile Include="..\..\src\Graphics_D3D11.c" />
     <ClCompile Include="..\..\src\Gui.c" />
     <ClCompile Include="..\..\src\HeldBlockRenderer.c" />
+    <ClCompile Include="..\..\src\WeaponFx.c" />
     <ClCompile Include="..\..\src\Http_Worker.c" />
     <ClCompile Include="..\..\src\Input.c" />
     <ClCompile Include="..\..\src\InputHandler.c" />
