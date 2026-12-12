@@ -21,6 +21,10 @@
 #include "Funcs.h"
 #include "Utils.h"
 #include "Errors.h"
+#include "ModelFiles.h"
+#include "InputHandler.h"
+#include "Gui.h"
+#include "Input.h"
 
 cc_bool WeaponFx_Enabled = true;
 
@@ -31,7 +35,7 @@ cc_bool WeaponFx_Enabled = true;
 /*  Sound names are the ones Half-Life uses, so they're looked up in audio/weapons/ (see Wfx_Resolve) */
 enum WfxType {
 	WFX_NONE, WFX_BULLET, WFX_MELEE, WFX_BOLT, WFX_ROCKET, WFX_GAUSS, WFX_EGON, WFX_HORNET,
-	WFX_GRENADE, WFX_SATCHEL, WFX_TRIPMINE
+	WFX_GRENADE, WFX_SATCHEL, WFX_TRIPMINE, WFX_SNARK
 };
 
 struct WfxGun {
@@ -50,7 +54,7 @@ struct WfxGun {
 
 /* in the order of mesh_guns in MeshModel.c: crowbar, glock, python, mp5, shotgun, crossbow, rpg, gauss, egon, hornetgun, */
 /*  handgrenade, satchel, tripmine, snark */
-static const struct WfxGun wfx_guns[MESH_NUM_GUNS] = {
+static const struct WfxGun wfx_defaults[MESH_NUM_GUNS] = {
 	/* crowbar    */ { { "weapons/cbar_miss1.wav" }, 1, NULL, 0, 94, 109, 100, WFX_MELEE, 0.0f, 0, 1, 0.0f, 2.5f, 0, 0.0f, 0,0,0, 0.5f },
 	/* glock      */ { { "weapons/pl_gun3.wav" }, 1, NULL, 0, 94, 109, 100, WFX_BULLET, 2.0f, 1, 1, 0.01f, 64.0f, 0, 0.16f, 255,235,150, 0.3f },
 	/* python     */ { { "weapons/357_shot1.wav", "weapons/357_shot2.wav" }, 2, NULL, 0, 96, 106, 100, WFX_BULLET, 10.0f, 0, 1, 0.0f, 64.0f, 0, 0.30f, 255,225,140, 0.75f },
@@ -60,12 +64,25 @@ static const struct WfxGun wfx_guns[MESH_NUM_GUNS] = {
 	/* rpg        */ { { "weapons/rocketfire1.wav" }, 1, "weapons/glauncher.wav", 70, 100, 100, 90, WFX_ROCKET, 4.0f, 0, 1, 0.0f, 64.0f, 0, 0.26f, 255,210,120, 2.0f },
 	/* gauss      */ { { "weapons/gauss2.wav" }, 1, NULL, 0, 85, 116, 60, WFX_GAUSS, 2.0f, 0, 1, 0.0f, 64.0f, 0, 0.26f, 255,190,90, 0.2f },
 	/* egon       */ { { "weapons/egon_windup2.wav" }, 1, NULL, 0, 100, 100, 90, WFX_EGON, 0.0f, 0, 1, 0.0f, 24.0f, 0, 0.0f, 0,0,0, 0.5f },
-	/* hornetgun  */ { { "agrunt/ag_fire1.wav", "agrunt/ag_fire2.wav", "agrunt/ag_fire3.wav" }, 3, NULL, 0, 100, 100, 80, WFX_HORNET, 0.0f, 0, 1, 0.01f, 40.0f, 1, 0.12f, 255,200,60, 0.25f },
+	/* hornetgun  */ { { "agrunt/ag_fire1.wav", "agrunt/ag_fire2.wav", "agrunt/ag_fire3.wav" }, 3, NULL, 0, 100, 100, 100, WFX_HORNET, 0.0f, 0, 1, 0.0f, 0.0f, 0, 0.0f, 0,0,0, 0.25f },
 	/* handgrenade*/ { { NULL }, 0, NULL, 0, 100, 100, 100, WFX_GRENADE, 0.0f, 0, 1, 0.0f, 0.0f, 0, 0.0f, 0,0,0, 1.0f },
 	/* satchel    */ { { NULL }, 0, NULL, 0, 100, 100, 100, WFX_SATCHEL, 0.0f, 0, 1, 0.0f, 0.0f, 0, 0.0f, 0,0,0, 1.0f },
 	/* tripmine   */ { { "weapons/mine_deploy.wav" }, 1, NULL, 0, 100, 100, 100, WFX_TRIPMINE, 0.0f, 0, 1, 0.0f, 3.0f, 0, 0.0f, 0,0,0, 0.5f },
-	/* snark      */ { { "squeek/sqk_hunt2.wav" }, 1, NULL, 0, 100, 100, 100, WFX_NONE, 0.0f, 0, 1, 0.0f, 0.0f, 0, 0.0f, 0,0,0, 0.5f }
+	/* snark      */ { { "squeek/sqk_hunt2.wav" }, 1, NULL, 0, 105, 105, 100, WFX_SNARK, 0.0f, 0, 1, 0.0f, 2.0f, 0, 0.0f, 0,0,0, 0.5f }
 };
+
+
+/* The guns as they are now: the defaults above, changed by anything in the events folder (see Wfx_LoadEvents) */
+static struct WfxGun wfx_guns[MESH_NUM_GUNS];
+static cc_uint8 wfx_auto[MESH_NUM_GUNS]; /* 1 = keeps firing while the break key is held, 0 = once for each click */
+static char wfx_ovFire[MESH_NUM_GUNS][3][64], wfx_ovExtra[MESH_NUM_GUNS][64];
+
+static void Wfx_ResetGuns(void) {
+	Mem_Copy(wfx_guns, wfx_defaults, sizeof(wfx_guns));
+	Mem_Set(wfx_auto, 0, sizeof(wfx_auto));
+	wfx_auto[3] = 1; /* mp5 */
+	wfx_auto[9] = 1; /* hornetgun */
+}
 
 
 /*########################################################################################################################*
@@ -173,7 +190,7 @@ static cc_bool Wfx_TryLoad(struct WfxSound* s, const char* key) {
 	for (slash = key; *slash; slash++)
 		if (*slash == '/') name = slash + 1;
 
-	for (i = 0; i < 3; i++)
+	for (i = 0; i < 6; i++)
 	{
 		String_InitArray_NT(path, buffer);
 		if (i == 0) {
@@ -182,8 +199,14 @@ static cc_bool Wfx_TryLoad(struct WfxSound* s, const char* key) {
 			} else continue;
 		} else if (i == 1) {
 			String_AppendConst(&path, "audio/weapons/"); String_AppendConst(&path, name);
-		} else {
+		} else if (i == 2) {
 			String_AppendConst(&path, "audio/"); String_AppendConst(&path, key);
+		} else if (i == 3) { /* the events folder can have sounds too */
+			String_AppendConst(&path, "events/"); String_AppendConst(&path, key);
+		} else if (i == 4) {
+			String_AppendConst(&path, "events/"); String_AppendConst(&path, name);
+		} else {
+			String_AppendConst(&path, "audio/events/"); String_AppendConst(&path, name);
 		}
 		buffer[path.length] = '\0';
 		if (Wfx_LoadWav(&path, &s->snd)) return true;
@@ -225,7 +248,7 @@ static struct WfxSound* Wfx_GetSound(const char* hlName) {
 	if (s->state == 2 && wfx_warnings < WFX_MAX_WARNINGS) {
 		cc_string msg; char buffer[STRING_SIZE];
 		String_InitArray(msg, buffer);
-		String_Format1(&msg, "&eGun sound not found: &faudio/%s", key);
+		String_Format1(&msg, "&eGun sound not found: &faudio/%c", key);
 		Chat_Add(&msg);
 		wfx_warnings++;
 	}
@@ -251,6 +274,13 @@ static void Wfx_Play(const char* hlName, int volume, int pitch) {
 	AudioPool_Play(&data);
 }
 
+/* how many seconds a sound lasts (0 if it can't be loaded) */
+static float Wfx_SoundLength(const char* hlName) {
+	struct WfxSound* s = Wfx_GetSound(hlName);
+	if (!s || !s->snd.channels || !s->snd.sampleRate) return 0.0f;
+	return (float)(s->snd.chunk.size / (2 * s->snd.channels)) / (float)s->snd.sampleRate;
+}
+
 static void Wfx_FreeSounds(void) {
 	int i;
 	for (i = 0; i < wfx_numSounds; i++)
@@ -262,8 +292,167 @@ static void Wfx_FreeSounds(void) {
 }
 #else
 static void Wfx_Play(const char* hlName, int volume, int pitch) { }
+static float Wfx_SoundLength(const char* hlName) { return 0.0f; }
 static void Wfx_FreeSounds(void) { }
 #endif
+
+
+/*########################################################################################################################*
+*-------------------------------------------------------Events folder-----------------------------------------------------*
+*#########################################################################################################################*/
+/* Half-Life describes what a weapon does in "events" (events/glock1.sc, events/mp5.sc...). Its .sc files only name the event, */
+/*  the code lives in the game's DLL, so here the files hold the settings instead. Any that exist change the built in values.  */
+/*  Each file is for one gun (by its HL event name, or any name that /modelgun knows, or a "gun <name>" line), and is lines of: */
+/*    sound <file> [<file> <file>]  extra <file> [volume]  volume <0-100>  pitch <low> [high]  punch <degrees>               */
+/*    shell none|brass|shotgun  pellets <n>  spread <f>  range <blocks>  tracer <every n shots>  refire <seconds>             */
+/*    flash <size> [r g b]  auto on|off      (// or # start a comment)                                                         */
+static const struct { const char* file; int gun; } wfx_eventFiles[] = {
+	{ "crowbar", 0 }, { "glock1", 1 }, { "glock2", 1 }, { "python", 2 }, { "mp5", 3 }, { "mp52", 3 }, { "shotgun1", 4 }, { "shotgun2", 4 },
+	{ "crossbow1", 5 }, { "crossbow2", 5 }, { "rpg", 6 }, { "gauss", 7 }, { "egon_fire", 8 }, { "firehornet", 9 }, { "tripfire", 12 },
+	{ "snarkfire", 13 }
+};
+static int wfx_eventsLoaded;
+
+static cc_bool Wfx_Is(const char* a, const char* b) {
+	for (; *a && *b; a++, b++)
+	{
+		char x = *a, y = *b;
+		if (x >= 'A' && x <= 'Z') x += 32;
+		if (y >= 'A' && y <= 'Z') y += 32;
+		if (x != y) return false;
+	}
+	return *a == *b;
+}
+static cc_bool Wfx_ParseF(const char* s, float* v) { cc_string str = String_FromReadonly(s); return Convert_ParseFloat(&str, v); }
+static cc_bool Wfx_ParseI(const char* s, int* v)   { cc_string str = String_FromReadonly(s); return Convert_ParseInt(&str, v); }
+
+static int Wfx_Tokenise(char* line, char** tok, int max) {
+	int n = 0;
+	char* p = line;
+	while (*p && n < max)
+	{
+		while (*p == ' ' || *p == '\t' || *p == '"' || *p == ',' || *p == '\r' || *p == '\n') p++;
+		if (!*p || (p[0] == '/' && p[1] == '/') || *p == '#' || *p == ';') break;
+
+		tok[n++] = p;
+		while (*p && *p != ' ' && *p != '\t' && *p != '"' && *p != ',' && *p != '\r' && *p != '\n') p++;
+		if (*p) *p++ = '\0';
+	}
+	return n;
+}
+
+static void Wfx_CopyName(char* dst, const char* src) {
+	int i;
+	for (i = 0; src[i] && i < 63; i++) dst[i] = src[i];
+	dst[i] = '\0';
+}
+
+static void Wfx_ApplyEventLine(int gi, char** t, int n) {
+	struct WfxGun* g = &wfx_guns[gi];
+	float f; int i, v;
+	if (n < 2) return;
+
+	if (Wfx_Is(t[0], "sound") || Wfx_Is(t[0], "sounds") || Wfx_Is(t[0], "fire")) {
+		g->numFire = 0;
+		for (i = 1; i < n && g->numFire < 3; i++)
+		{
+			Wfx_CopyName(wfx_ovFire[gi][g->numFire], t[i]);
+			g->fire[g->numFire] = wfx_ovFire[gi][g->numFire];
+			g->numFire++;
+		}
+	} else if (Wfx_Is(t[0], "extra")) {
+		Wfx_CopyName(wfx_ovExtra[gi], t[1]);
+		g->extra = Wfx_Is(t[1], "none") ? NULL : wfx_ovExtra[gi];
+		g->extraVol = (n > 2 && Wfx_ParseI(t[2], &v)) ? v : 70;
+	} else if (Wfx_Is(t[0], "volume") && Wfx_ParseI(t[1], &v)) {
+		g->volume = v < 0 ? 0 : (v > 100 ? 100 : v);
+	} else if (Wfx_Is(t[0], "pitch") && Wfx_ParseI(t[1], &v)) {
+		g->pitchLo = g->pitchHi = v;
+		if (n > 2 && Wfx_ParseI(t[2], &v) && v >= g->pitchLo) g->pitchHi = v;
+	} else if (Wfx_Is(t[0], "punch") && Wfx_ParseF(t[1], &f)) {
+		g->punch = f;
+	} else if (Wfx_Is(t[0], "shell")) {
+		g->shell = Wfx_Is(t[1], "brass") ? 1 : (Wfx_Is(t[1], "shotgun") ? 2 : 0);
+	} else if (Wfx_Is(t[0], "pellets") && Wfx_ParseI(t[1], &v)) {
+		g->pellets = v < 1 ? 1 : (v > 16 ? 16 : v);
+	} else if (Wfx_Is(t[0], "spread") && Wfx_ParseF(t[1], &f)) {
+		g->spread = f;
+	} else if (Wfx_Is(t[0], "range") && Wfx_ParseF(t[1], &f)) {
+		g->range = f;
+	} else if (Wfx_Is(t[0], "tracer") && Wfx_ParseI(t[1], &v)) {
+		g->tracerEvery = v < 0 ? 0 : v;
+	} else if (Wfx_Is(t[0], "refire") && Wfx_ParseF(t[1], &f)) {
+		g->refire = f < 0.0f ? 0.0f : f;
+	} else if (Wfx_Is(t[0], "flash") && Wfx_ParseF(t[1], &f)) {
+		g->flash = f;
+		if (n > 4 && Wfx_ParseI(t[2], &i) && Wfx_ParseI(t[3], &v)) {
+			int b; g->fr = (cc_uint8)i; g->fg = (cc_uint8)v;
+			if (Wfx_ParseI(t[4], &b)) g->fb = (cc_uint8)b;
+		}
+	} else if (Wfx_Is(t[0], "auto")) {
+		wfx_auto[gi] = (Wfx_Is(t[1], "on") || Wfx_Is(t[1], "true") || Wfx_Is(t[1], "1")) ? 1 : 0;
+	}
+}
+
+static void Wfx_ReadEventFile(const char* file, int gun) {
+	char pathBuf[FILENAME_SIZE], text[8192], line[256], *tok[8];
+	cc_string path; struct Stream s;
+	cc_uint32 len = 0;
+	int pos, n, gi = gun;
+
+	String_InitArray_NT(path, pathBuf);
+	String_AppendConst(&path, "events/"); String_AppendConst(&path, file); String_AppendConst(&path, ".sc");
+	pathBuf[path.length] = '\0';
+
+	if (Stream_OpenFile(&s, &path)) return;
+	if (s.Length(&s, &len) || len == 0 || len >= sizeof(text) || Stream_Read(&s, (cc_uint8*)text, len)) { s.Close(&s); return; }
+	s.Close(&s);
+	text[len] = '\0';
+
+	for (pos = 0; pos < (int)len; )
+	{
+		int i = 0;
+		while (pos < (int)len && text[pos] != '\n' && i < (int)sizeof(line) - 1) line[i++] = text[pos++];
+		while (pos < (int)len && text[pos] != '\n') pos++;
+		pos++;
+		line[i] = '\0';
+
+		n = Wfx_Tokenise(line, tok, 8);
+		if (n >= 2 && Wfx_Is(tok[0], "gun")) { /* "gun mp5": which gun this file is for */
+			cc_string name = String_FromReadonly(tok[1]);
+			int found = MeshGun_Find(&name);
+			if (found >= 0) gi = found;
+			continue;
+		}
+		if (gi >= 0) Wfx_ApplyEventLine(gi, tok, n);
+	}
+	if (gi >= 0) wfx_eventsLoaded++;
+}
+
+/* (Re)reads the guns' settings: the built in ones, then the files of the events folder */
+static void Wfx_LoadEvents(void) {
+	int i;
+	Wfx_ResetGuns();
+	wfx_eventsLoaded = 0;
+
+	for (i = 0; i < (int)Array_Elems(wfx_eventFiles); i++)
+		Wfx_ReadEventFile(wfx_eventFiles[i].file, wfx_eventFiles[i].gun);
+
+	for (i = 0; i < MESH_NUM_GUNS; i++)
+	{ /* events/<any name of the gun>.sc, like events/glock.sc or events/9mmar.sc */
+		const char* names = MeshGun_Get(i)->names;
+		char word[32];
+		int start, end;
+		for (start = 0; names[start]; start = end)
+		{
+			while (names[start] == ' ') start++;
+			for (end = start; names[end] && names[end] != ' '; end++) { }
+			if (end == start || end - start >= (int)sizeof(word)) break;
+			Mem_Copy(word, names + start, end - start); word[end - start] = '\0';
+			Wfx_ReadEventFile(word, i);
+		}
+	}
+}
 
 
 /*########################################################################################################################*
@@ -349,7 +538,7 @@ static void Wfx_ContextRecreated(void* obj) { }
 /*########################################################################################################################*
 *-------------------------------------------------------Effects-----------------------------------------------------------*
 *#########################################################################################################################*/
-enum { PK_SMOKE, PK_SPARK, PK_SHELL, PK_FLASH, PK_FIRE };
+enum { PK_SMOKE, PK_SPARK, PK_SHELL, PK_FLASH, PK_FIRE, PK_TRAIL };
 
 struct WfxPart {
 	Vec3 pos, vel;
@@ -384,6 +573,14 @@ static float  wfx_flashTime, wfx_flashSize, wfx_punch, wfx_shake;
 static cc_uint8 wfx_flashR, wfx_flashG, wfx_flashB;
 static int    wfx_tracerCount;
 static float  wfx_bounceTimer;
+
+/* the egon beam, which stays on while the break key is held */
+static struct {
+	cc_bool on, hit;
+	double nextLoop, nextSpark, nextDecal;
+	Vec3 a, b;
+	int face;
+} wfx_egon;
 
 static void Wfx_ClearEffects(void) {
 	int i;
@@ -565,6 +762,376 @@ static cc_bool Wfx_Trace(const Vec3* eye, const Vec3* dir, float range, Vec3* hi
 }
 
 
+
+/*########################################################################################################################*
+*---------------------------------------------------------Creatures-------------------------------------------------------*
+*#########################################################################################################################*/
+/* The snark and the hornet that the squeak and hornet guns let go: they live for a while and hunt, like Half-Life's  */
+/*  monster_snark (squeakgrenade.cpp) and hornet (hornet.cpp). They're entities like other players are (so models/w_squeak.mdl and */
+/*  models/hornet.mdl are drawn when they exist, otherwise they're drawn as sprites), and what they hunt is the other entities.  */
+enum { NPC_SNARK, NPC_HORNET };
+#define WFX_MAX_NPCS 12
+#define WFX_UNITS 32.0f /* Half-Life units in a block */
+
+struct WfxNpc {
+	cc_uint8 used, type, red, onGround;
+	int id, enemy;                 /* its entity (-1 = drawn as a sprite), and the entity it's after (-1 = none) */
+	Vec3 pos, vel, lkp, prev;      /* lkp: where it last saw its enemy, or the direction it's hunting in */
+	float yaw, pitch, flySpeed, trail;
+	double die, nextThink, nextHunt, nextHit, nextAttack, nextSound;
+};
+static struct WfxNpc wfx_npcs[WFX_MAX_NPCS];
+static cc_bool wfx_npcWarned[2];
+
+static cc_bool Wfx_IsNpcEntity(int id) {
+	int i;
+	for (i = 0; i < WFX_MAX_NPCS; i++)
+		if (wfx_npcs[i].used && wfx_npcs[i].id == id) return true;
+	return false;
+}
+
+static struct Entity* Wfx_NpcEntity(const struct WfxNpc* n) {
+	struct Entity* e;
+	if (n->id < 0) return NULL;
+	e = Entities.List[n->id];
+	return (e && e == &NetPlayers_List[n->id].Base) ? e : NULL;
+}
+
+static void Wfx_NpcKill(struct WfxNpc* n) {
+	int id = n->id;
+	n->used = false; n->id = -1;
+	if (id >= 0 && Entities.List[id] == &NetPlayers_List[id].Base) Entities_Remove(id);
+}
+
+/* Raised whenever an entity goes away (leaving the world takes them all) */
+static void Wfx_OnEntityRemoved(void* obj, int id) {
+	int i;
+	for (i = 0; i < WFX_MAX_NPCS; i++)
+	{
+		if (wfx_npcs[i].used && wfx_npcs[i].id == id) { wfx_npcs[i].used = false; wfx_npcs[i].id = -1; }
+	}
+}
+
+static void Wfx_KillNpcs(void) {
+	int i;
+	for (i = 0; i < WFX_MAX_NPCS; i++) { if (wfx_npcs[i].used) Wfx_NpcKill(&wfx_npcs[i]); }
+}
+
+static void Wfx_NpcPlace(const struct WfxNpc* n) {
+	struct Entity* e = Wfx_NpcEntity(n);
+	struct LocationUpdate u;
+	if (!e) return;
+
+	u.flags = LU_HAS_POS | LU_HAS_YAW | LU_HAS_PITCH | LU_POS_ABSOLUTE_INSTANT;
+	u.pos = n->pos; u.yaw = n->yaw; u.pitch = n->pitch; u.rotX = 0; u.rotZ = 0;
+	e->VTABLE->SetLocation(e, &u);
+}
+
+/* Gives it a body: the model from the models folder, if there is one */
+static void Wfx_NpcAttach(struct WfxNpc* n, const char* file, const char* anim, const char* anim2) {
+	cc_string arg, modelName, desc;
+	char nameBuf[STRING_SIZE + 1], descBuf[FILENAME_SIZE];
+	struct Entity* e;
+	const char* err;
+	int id;
+
+	n->id = -1;
+	if (!World.Loaded) return;
+
+	arg = String_FromReadonly(file);
+	String_InitArray(modelName, nameBuf);
+	String_InitArray(desc, descBuf);
+	err = ModelFile_Load(&arg, false, &modelName, &desc);
+	if (err) {
+		if (!wfx_npcWarned[n->type]) {
+			cc_string msg; char buffer[STRING_SIZE];
+			wfx_npcWarned[n->type] = true;
+			String_InitArray(msg, buffer);
+			String_Format1(&msg, "&eNo &fmodels/%c&e, so it's drawn as a sprite", file);
+			Chat_Add(&msg);
+		}
+		return;
+	}
+
+	for (id = ENTITIES_SELF_ID - 1; id >= 0; id--)
+	{
+		if (!Entities.List[id] && !TabList.NameOffsets[id]) break;
+	}
+	if (id < 0) return;
+
+	NetPlayer_Init(&NetPlayers_List[id]);
+	e = &NetPlayers_List[id].Base;
+	Entities.List[id] = e;
+	Event_RaiseInt(&EntityEvents.Added, id);
+
+	Entity_SetModel(e, &modelName);
+	e->uScale = 1.0f; e->vScale = 1.0f;
+	e->FileAnim = 0;
+	if (!ModelFile_PlayAnim(e, anim) && anim2) ModelFile_PlayAnim(e, anim2);
+	n->id = id;
+	Wfx_NpcPlace(n);
+}
+
+static struct WfxNpc* Wfx_NpcNew(int type) {
+	int i;
+	struct WfxNpc* n = NULL;
+	for (i = 0; i < WFX_MAX_NPCS && !n; i++) { if (!wfx_npcs[i].used) n = &wfx_npcs[i]; }
+	if (!n) { /* too many: the oldest goes */
+		n = &wfx_npcs[0];
+		Wfx_NpcKill(n);
+		Mem_Move(&wfx_npcs[0], &wfx_npcs[1], (WFX_MAX_NPCS - 1) * sizeof(struct WfxNpc));
+		n = &wfx_npcs[WFX_MAX_NPCS - 1];
+	}
+	Mem_Set(n, 0, sizeof(*n));
+	n->used = true; n->type = (cc_uint8)type; n->id = -1; n->enemy = -1;
+	return n;
+}
+
+static float Wfx_Dist(const Vec3* a, const Vec3* b) {
+	float dx = a->x - b->x, dy = a->y - b->y, dz = a->z - b->z;
+	return Math_SqrtF(dx * dx + dy * dy + dz * dz);
+}
+
+static Vec3 Wfx_Dir(const Vec3* from, const Vec3* to) {
+	Vec3 d; float len = Wfx_Dist(from, to);
+	d.x = to->x - from->x; d.y = to->y - from->y; d.z = to->z - from->z;
+	if (len < 0.0001f) { d.x = 0; d.y = 1; d.z = 0; return d; }
+	d.x /= len; d.y /= len; d.z /= len;
+	return d;
+}
+
+static cc_bool Wfx_Visible(const Vec3* a, const Vec3* b) {
+	Vec3 d = Wfx_Dir(a, b), hit; float len = Wfx_Dist(a, b), dist; int face;
+	if (len < 0.2f) return true;
+	return !Wfx_Trace(a, &d, len - 0.1f, &hit, &face, &dist);
+}
+
+/* the middle of an entity */
+static cc_bool Wfx_EntityTarget(int id, Vec3* at) {
+	struct Entity* e;
+	if (id < 0 || id >= ENTITIES_MAX_COUNT) return false;
+	e = Entities.List[id];
+	if (!e) return false;
+	*at = e->Position; at->y += e->Size.y * 0.5f;
+	return true;
+}
+
+/* the nearest entity that can be seen from here (not the player who let it go, nor other creatures) */
+static int Wfx_FindEnemy(const Vec3* from, float range, Vec3* at) {
+	struct Entity* self = &Entities.CurPlayer->Base;
+	int i, best = -1;
+	float bestDist = range;
+	for (i = 0; i < ENTITIES_MAX_COUNT; i++)
+	{
+		struct Entity* e = Entities.List[i];
+		Vec3 t; float d;
+		if (!e || e == self || Wfx_IsNpcEntity(i)) continue;
+
+		t = e->Position; t.y += e->Size.y * 0.5f;
+		d = Wfx_Dist(from, &t);
+		if (d >= bestDist || !Wfx_Visible(from, &t)) continue;
+		best = i; bestDist = d; *at = t;
+	}
+	return best;
+}
+
+/* drops of something (blood, guts) */
+static void Wfx_Burst(const Vec3* pos, int count, float speed, int r, int g, int b) {
+	int i;
+	for (i = 0; i < count; i++)
+	{
+		struct WfxPart* p = Wfx_NewPart(PK_SPARK, RndRange(0.4f, 0.9f), 0.06f);
+		p->pos = *pos;
+		p->vel.x = RndSigned() * speed; p->vel.y = RndRange(0.2f, 1.0f) * speed; p->vel.z = RndSigned() * speed;
+		p->r = (cc_uint8)r; p->g = (cc_uint8)g; p->b = (cc_uint8)b;
+	}
+}
+
+static void Wfx_Trail(const Vec3* pos, int r, int g, int b) {
+	struct WfxPart* p = Wfx_NewPart(PK_TRAIL, 0.45f, 0.11f);
+	p->pos = *pos; p->grow = -0.2f; p->r = (cc_uint8)r; p->g = (cc_uint8)g; p->b = (cc_uint8)b;
+}
+
+static float Wfx_Degrees(float radians) { return radians * 57.2957795f; }
+
+/* turns it to face the way it's going */
+static void Wfx_NpcFace(struct WfxNpc* n, cc_bool pitch) {
+	float h = Math_SqrtF(n->vel.x * n->vel.x + n->vel.z * n->vel.z), len = Math_SqrtF(h * h + n->vel.y * n->vel.y);
+	if (h > 0.05f) n->yaw = Wfx_Degrees(Math_Atan2f(-n->vel.z, n->vel.x));
+	if (pitch && len > 0.05f) n->pitch = Wfx_Degrees(-Math_Atan2f(h, n->vel.y));
+}
+
+/* --- the snark --- */
+static void Wfx_SnarkPop(struct WfxNpc* n) {
+	Wfx_PlayAt("squeek/sqk_blast1.wav", &n->pos, 100, 100);
+	Wfx_PlayAt("common/bodysplat.wav", &n->pos, 75, 200);
+	Wfx_Burst(&n->pos, 12, 3.5f, 205, 215, 50); /* yellow guts */
+	Wfx_Burst(&n->pos, 5, 3.0f, 150, 20, 10);
+	Wfx_NpcKill(n);
+}
+
+static void Wfx_SpawnSnark(const Vec3* pos, const Vec3* vel) {
+	struct WfxNpc* n = Wfx_NpcNew(NPC_SNARK);
+	n->pos = n->prev = *pos; n->vel = *vel;
+	n->die = Game.Time + 15.0;      /* SQUEEK_DETONATE_DELAY */
+	n->nextThink = Game.Time + 0.1;
+	n->nextHunt  = Game.Time + 1e6; /* it only starts hunting once it has touched something */
+	Wfx_NpcFace(n, false);
+	Wfx_NpcAttach(n, "w_squeak.mdl", "run", "walk");
+}
+
+static void Wfx_TickSnark(struct WfxNpc* n, float dt) {
+	static const char* const hunts[3] = { "squeek/sqk_hunt1.wav", "squeek/sqk_hunt2.wav", "squeek/sqk_hunt3.wav" };
+	double now = Game.Time;
+	float vy = n->vel.y, pitch, friction, speed, adj;
+	Vec3 target, dir;
+	int hit;
+
+	/* falls and bounces (MOVETYPE_BOUNCE, gravity 0.5, friction 0.5) */
+	n->vel.y -= WFX_GRAVITY * 0.5f * dt;
+	hit = Wfx_Move(&n->pos, &n->vel, dt, 0.5f);
+	n->onGround = false;
+	if (hit & 2) {
+		if (vy < 0.0f) n->onGround = true;
+		if (Math_AbsF(n->vel.y) < 1.2f) n->vel.y = 0.0f;
+	}
+	if (n->onGround) {
+		friction = 1.0f - 4.0f * dt; if (friction < 0.0f) friction = 0.0f;
+		n->vel.x *= friction; n->vel.z *= friction;
+	}
+
+	/* the squeak gets higher as it gets closer to going off */
+	pitch = 155.0f - 60.0f * (float)((n->die - now) / 15.0);
+
+	if (hit && now >= n->nextHit) { /* SuperBounceTouch */
+		n->nextHit = now + 0.1; n->nextHunt = now;
+		if (!n->onGround && now >= n->nextSound) {
+			Wfx_PlayAt(hunts[Rnd(3)], &n->pos, 100, (int)pitch);
+			n->nextSound = now + 0.5;
+		}
+	}
+
+	if (n->enemy >= 0 && Wfx_EntityTarget(n->enemy, &target)) {
+		if (Wfx_Dist(&n->pos, &target) < 0.9f && now >= n->nextAttack) { /* bite */
+			Wfx_PlayAt("squeek/sqk_deploy1.wav", &n->pos, 100, (int)pitch);
+			Wfx_Burst(&target, 8, 2.5f, 175, 10, 10);
+			n->nextAttack = now + 0.5; n->nextHunt = now;
+		}
+	}
+
+	if (now >= n->nextThink) { /* HuntThink, 10 times a second */
+		n->nextThink = now + 0.1;
+		if (now >= n->die) { Wfx_SnarkPop(n); return; }
+
+		if (now >= n->nextHunt) {
+			n->nextHunt = now + 2.0;
+			if (n->enemy < 0 || !Wfx_EntityTarget(n->enemy, &target)) n->enemy = Wfx_FindEnemy(&n->pos, 16.0f, &target);
+
+			if (n->enemy >= 0) {
+				if (Wfx_Visible(&n->pos, &target)) n->lkp = Wfx_Dir(&n->pos, &target);
+				speed = Math_SqrtF(n->vel.x * n->vel.x + n->vel.y * n->vel.y + n->vel.z * n->vel.z) * WFX_UNITS;
+				adj = 50.0f / (speed + 10.0f); if (adj > 1.2f) adj = 1.2f;
+				dir = n->lkp;
+				n->vel.x = n->vel.x * adj + dir.x * (300.0f / WFX_UNITS);
+				n->vel.y = n->vel.y * adj + dir.y * (300.0f / WFX_UNITS);
+				n->vel.z = n->vel.z * adj + dir.z * (300.0f / WFX_UNITS);
+				if (n->onGround && n->vel.y < 4.0f) n->vel.y = 4.5f; /* a hop */
+			}
+			if (Wfx_Dist(&n->pos, &n->prev) < 1.0f / WFX_UNITS) { /* stuck: scramble */
+				n->vel.x = RndSigned() * 100.0f / WFX_UNITS; n->vel.z = RndSigned() * 100.0f / WFX_UNITS;
+			}
+			n->prev = n->pos;
+		}
+	}
+	Wfx_NpcFace(n, false);
+}
+
+/* --- the hornet --- */
+static void Wfx_HornetHit(struct WfxNpc* n, cc_bool enemy) {
+	static const char* const hits[3] = { "hornet/ag_hornethit1.wav", "hornet/ag_hornethit2.wav", "hornet/ag_hornethit3.wav" };
+	Wfx_PlayAt(hits[Rnd(3)], &n->pos, 100, 100);
+	if (enemy) Wfx_Burst(&n->pos, 8, 2.5f, 215, 200, 30); /* yellow blood */
+	else { Vec3 up = { 0, 1, 0 }; Wfx_Sparks(&n->pos, &up, 4, 2.5f); }
+	Wfx_NpcKill(n);
+}
+
+static void Wfx_SpawnHornet(const Vec3* pos, const Vec3* dir) {
+	struct WfxNpc* n = Wfx_NpcNew(NPC_HORNET);
+	n->red = Rnd(5) < 2; /* two in five are red: slower, and they never turn right back */
+	n->flySpeed = (n->red ? 600.0f : 800.0f) / WFX_UNITS;
+	n->pos = *pos;
+	n->vel.x = dir->x * 300.0f / WFX_UNITS; n->vel.y = dir->y * 300.0f / WFX_UNITS; n->vel.z = dir->z * 300.0f / WFX_UNITS;
+	n->lkp.x = pos->x + dir->x * 20.0f; n->lkp.y = pos->y + dir->y * 20.0f; n->lkp.z = pos->z + dir->z * 20.0f;
+	n->die = Game.Time + 5.0;       /* m_flStopAttack */
+	n->nextThink = Game.Time + 0.1;
+	Wfx_NpcFace(n, true);
+	Wfx_NpcAttach(n, "hornet.mdl", "fly", "idle");
+}
+
+static void Wfx_TickHornet(struct WfxNpc* n, float dt) {
+	static const char* const buzzes[3] = { "hornet/ag_buzz1.wav", "hornet/ag_buzz2.wav", "hornet/ag_buzz3.wav" };
+	double now = Game.Time;
+	Vec3 target, flight, toEnemy, d;
+	float speed, delta, len, step;
+	int steps, s;
+
+	if (now >= n->nextThink) { /* TrackTarget */
+		if (now > n->die) { Wfx_NpcKill(n); return; }
+
+		if (n->enemy < 0 || !Wfx_EntityTarget(n->enemy, &target)) n->enemy = Wfx_FindEnemy(&n->pos, 16.0f, &target);
+		if (n->enemy >= 0 && Wfx_Visible(&n->pos, &target)) n->lkp = target;
+
+		toEnemy = Wfx_Dir(&n->pos, &n->lkp);
+		speed   = Math_SqrtF(n->vel.x * n->vel.x + n->vel.y * n->vel.y + n->vel.z * n->vel.z);
+		if (speed < 0.1f) { flight = toEnemy; }
+		else { flight.x = n->vel.x / speed; flight.y = n->vel.y / speed; flight.z = n->vel.z / speed; }
+
+		/* how wide the turn is: the wider, the slower it goes */
+		delta = flight.x * toEnemy.x + flight.y * toEnemy.y + flight.z * toEnemy.z;
+		if (delta < 0.5f) Wfx_PlayAt(buzzes[Rnd(3)], &n->pos, 80, 100);
+		if (delta <= 0.0f) delta = n->red ? 0.25f : 0.1f; /* no flying backwards */
+
+		d.x = flight.x + toEnemy.x; d.y = flight.y + toEnemy.y; d.z = flight.z + toEnemy.z;
+		len = Math_SqrtF(d.x * d.x + d.y * d.y + d.z * d.z);
+		if (len < 0.0001f) { d = flight; len = 1.0f; }
+		n->vel.x = d.x / len * n->flySpeed * delta; n->vel.y = d.y / len * n->flySpeed * delta; n->vel.z = d.z / len * n->flySpeed * delta;
+		if (n->enemy < 0) { /* nothing to hunt: it flies on */
+			n->lkp.x = n->pos.x + flight.x * 20.0f; n->lkp.y = n->pos.y + flight.y * 20.0f; n->lkp.z = n->pos.z + flight.z * 20.0f;
+		}
+		n->nextThink = now + RndRange(0.1f, 0.3f);
+	}
+
+	/* flies (MOVETYPE_FLY), and dies when it touches something */
+	speed = Math_SqrtF(n->vel.x * n->vel.x + n->vel.y * n->vel.y + n->vel.z * n->vel.z);
+	steps = (int)(speed * dt / 0.25f) + 1; step = dt / steps;
+	for (s = 0; s < steps; s++)
+	{
+		n->pos.x += n->vel.x * step; n->pos.y += n->vel.y * step; n->pos.z += n->vel.z * step;
+		if (Wfx_Solid(n->pos.x, n->pos.y, n->pos.z)) { Wfx_HornetHit(n, false); return; }
+		if (n->enemy >= 0 && Wfx_EntityTarget(n->enemy, &target) && Wfx_Dist(&n->pos, &target) < 0.6f) { Wfx_HornetHit(n, true); return; }
+	}
+
+	n->trail -= dt;
+	if (n->trail <= 0.0f) {
+		n->trail = 0.02f;
+		if (n->red) Wfx_Trail(&n->pos, 179, 39, 14); else Wfx_Trail(&n->pos, 255, 128, 0);
+	}
+	Wfx_NpcFace(n, true);
+}
+
+static void Wfx_TickNpcs(float dt) {
+	int i;
+	for (i = 0; i < WFX_MAX_NPCS; i++)
+	{
+		struct WfxNpc* n = &wfx_npcs[i];
+		if (!n->used) continue;
+
+		if (n->type == NPC_SNARK) Wfx_TickSnark(n, dt); else Wfx_TickHornet(n, dt);
+		if (n->used) Wfx_NpcPlace(n);
+	}
+}
+
+
 /*########################################################################################################################*
 *--------------------------------------------------------Firing-----------------------------------------------------------*
 *#########################################################################################################################*/
@@ -731,6 +1298,34 @@ void WeaponFx_Fire(void) {
 		Wfx_PlayFire(g);
 		return;
 
+	case WFX_EGON:
+		if (wfx_egon.on) return; /* it's already firing: holding the key makes more clicks, which do nothing */
+		MeshModel_ViewModelAttack(false);
+		Wfx_PlayFire(g); /* the wind up */
+		wfx_egon.on = true; wfx_egon.nextLoop = Game.Time + 0.9; wfx_egon.nextSpark = wfx_egon.nextDecal = 0.0;
+		wfx_nextFire = Game.Time;
+		return;
+
+	case WFX_HORNET: /* a hornet, flying off to hunt */
+		MeshModel_ViewModelAttack(false);
+		Wfx_PlayFire(g);
+		hitPos.x = eye.x + fwd.x * 0.5f + right.x * 0.25f - up.x * 0.375f;
+		hitPos.y = eye.y + fwd.y * 0.5f + right.y * 0.25f - up.y * 0.375f;
+		hitPos.z = eye.z + fwd.z * 0.5f + right.z * 0.25f - up.z * 0.375f;
+		Wfx_SpawnHornet(&hitPos, &fwd);
+		return;
+
+	case WFX_SNARK: /* a snark, thrown, if there's room in front */
+		hit = Wfx_Trace(&eye, &fwd, g->range, &hitPos, &face, &dist);
+		MeshModel_ViewModelAttack(false);
+		if (hit && dist < 0.5f) return;
+		Wfx_PlayFire(g);
+		len = hit ? dist - 0.25f : g->range - 0.25f;
+		hitPos.x = eye.x + fwd.x * len; hitPos.y = eye.y + fwd.y * len - 0.15f; hitPos.z = eye.z + fwd.z * len;
+		v.x = fwd.x * 200.0f / WFX_UNITS; v.y = fwd.y * 200.0f / WFX_UNITS; v.z = fwd.z * 200.0f / WFX_UNITS;
+		Wfx_SpawnSnark(&hitPos, &v);
+		return;
+
 	default: break;
 	}
 
@@ -774,10 +1369,6 @@ void WeaponFx_Fire(void) {
 			if (g->tracerEvery && i == 0 && wfx_tracerCount % g->tracerEvery == 0) Wfx_AddTracer(&muzzle, &hitPos);
 			if (hit) Wfx_BulletImpact(&hitPos, face);
 			break;
-		case WFX_HORNET:
-			Wfx_AddTracer(&muzzle, &hitPos);
-			if (hit) { n = Wfx_FaceNormal(face); Wfx_Sparks(&hitPos, &n, 3, 2.5f); }
-			break;
 		case WFX_BOLT:
 			Wfx_AddBeam(&muzzle, &hitPos, 0.18f, 0.035f, 225, 225, 205, 0);
 			if (hit) {
@@ -795,14 +1386,76 @@ void WeaponFx_Fire(void) {
 				Wfx_AddDecal(&hitPos, face);
 			}
 			break;
-		case WFX_EGON:
-			Wfx_AddBeam(&muzzle, &hitPos, 0.45f, 0.1f, 110, 150, 255, 1);
-			if (hit) { n = Wfx_FaceNormal(face); Wfx_Sparks(&hitPos, &n, 8, 3.5f); }
-			Wfx_PlayLater(0.45f, "weapons/egon_off1.wav", 90, 100);
-			break;
 		}
 		anyHit |= hit;
 	}
+}
+
+
+
+/*########################################################################################################################*
+*---------------------------------------------------------The egon--------------------------------------------------------*
+*#########################################################################################################################*/
+/* The egon fires for as long as the break key is held: it winds up once, hums while it fires, and winds down when you let go */
+
+static void Wfx_EgonStop(cc_bool sound) {
+	if (!wfx_egon.on) return;
+	wfx_egon.on = false;
+	if (sound) Wfx_Play("weapons/egon_off1.wav", 90, 100);
+}
+
+static cc_bool Wfx_BreakHeld(void) {
+	return KeyBind_IsPressed(BIND_DELETE_BLOCK) && !Gui.InputGrab;
+}
+
+static void Wfx_EgonTick(float dt) {
+	struct Entity* p = &Entities.CurPlayer->Base;
+	const struct WfxGun* g;
+	Vec3 eye, fwd, right, up, hitPos, n;
+	float dist, loop;
+	int face;
+	if (!wfx_egon.on) return;
+
+	if (!WeaponFx_Enabled || p->FileGun != 9 || !Wfx_BreakHeld()) { Wfx_EgonStop(true); return; }
+	g = &wfx_guns[8];
+
+	Wfx_AimFrame(p, &eye, &fwd, &right, &up);
+	Wfx_MuzzleWorld(p, 0, &wfx_egon.a);
+	wfx_egon.hit = Wfx_Trace(&eye, &fwd, g->range, &hitPos, &face, &dist);
+	if (!wfx_egon.hit) {
+		hitPos.x = eye.x + fwd.x * g->range; hitPos.y = eye.y + fwd.y * g->range; hitPos.z = eye.z + fwd.z * g->range;
+	}
+	wfx_egon.b = hitPos; wfx_egon.face = face;
+
+	/* the hum, played again when it's over (the sound can't loop) */
+	if (Game.Time >= wfx_egon.nextLoop) {
+		loop = Wfx_SoundLength("weapons/egon_run3.wav");
+		Wfx_Play("weapons/egon_run3.wav", 80, 100);
+		wfx_egon.nextLoop = Game.Time + (loop > 0.2f ? loop - 0.03f : 1.0f);
+	}
+
+	/* a glowing muzzle, and the gun lights up */
+	wfx_flashTime = WFX_FLASH_TIME; wfx_flashSize = 0.24f;
+	wfx_flashR = 120; wfx_flashG = 160; wfx_flashB = 255;
+	wfx_flashAngle = RndF() * 6.2831853f; wfx_flashAttach = 0;
+	wfx_lastFlash = Game.Time;
+
+	if (wfx_egon.hit) {
+		n = Wfx_FaceNormal(face);
+		if (Game.Time >= wfx_egon.nextSpark) { Wfx_Sparks(&hitPos, &n, 2, 3.0f); wfx_egon.nextSpark = Game.Time + 0.05; }
+		if (Game.Time >= wfx_egon.nextDecal) { Wfx_AddDecal(&hitPos, face); wfx_egon.nextDecal = Game.Time + 0.35; }
+	}
+
+	/* keep the first person animation going: the fire animation is short */
+	if (MeshModel_ViewIdle()) MeshModel_ViewModelAttack(false);
+}
+
+/* guns that keep firing while the break key is held */
+static void Wfx_AutoTick(void) {
+	struct Entity* p = &Entities.CurPlayer->Base;
+	if (!WeaponFx_Enabled || p->FileGun <= 0 || p->FileGun > MESH_NUM_GUNS) return;
+	if (!wfx_auto[p->FileGun - 1] || Game.Time < wfx_nextFire || !Wfx_BreakHeld()) return;
+	WeaponFx_Fire();
 }
 
 
@@ -872,6 +1525,10 @@ static void Wfx_TickParts(float dt) {
 			break;
 		case PK_FLASH:
 			p->size += p->grow * dt;
+			break;
+		case PK_TRAIL:
+			p->size += p->grow * dt;
+			if (p->size < 0.01f) p->size = 0.01f;
 			break;
 		case PK_SPARK:
 			p->vel.y -= WFX_GRAVITY * dt;
@@ -952,6 +1609,7 @@ static void Wfx_Tick(float dt) {
 	int i;
 	Wfx_TickParts(dt);
 	Wfx_TickProjs(dt);
+	Wfx_TickNpcs(dt);
 	if (wfx_bounceTimer > 0.0f) wfx_bounceTimer -= dt;
 
 	for (i = 0; i < wfx_numBeams; i++)
@@ -1055,8 +1713,10 @@ static void Wfx_DrawWorld(void) {
 	Vec3 right, up, cam, c, ax, bx, jit, a, b;
 	int i, j, n = 0, segs;
 	float t, size;
+	cc_bool anyNpc = false;
 
-	if (!wfx_numParts && !wfx_numBeams && !wfx_numTracers && !wfx_numProjs && !wfx_numDecals) return;
+	for (i = 0; i < WFX_MAX_NPCS; i++) { if (wfx_npcs[i].used) anyNpc = true; }
+	if (!wfx_numParts && !wfx_numBeams && !wfx_numTracers && !wfx_numProjs && !wfx_numDecals && !wfx_egon.on && !anyNpc) return;
 	if (!Wfx_EnsureGfx()) return;
 
 	right.x = view->row1.x; right.y = view->row2.x; right.z = view->row3.x;
@@ -1098,6 +1758,34 @@ static void Wfx_DrawWorld(void) {
 		if (!beam->jitter) n = Wfx_Strip(n, a, b, beam->width * 0.4f, &cam, Wfx_Col(255, 255, 255, alpha));
 	}
 
+	/* the egon: two crackling beams, and a glow where it hits */
+	if (wfx_egon.on) {
+		for (j = 0; j < 2; j++)
+		{
+			float amp = j ? 0.06f : 0.1f;
+			a = wfx_egon.a;
+			for (i = 1; i <= 8; i++)
+			{
+				t = i / 8.0f;
+				b.x = wfx_egon.a.x + (wfx_egon.b.x - wfx_egon.a.x) * t; b.y = wfx_egon.a.y + (wfx_egon.b.y - wfx_egon.a.y) * t; b.z = wfx_egon.a.z + (wfx_egon.b.z - wfx_egon.a.z) * t;
+				if (i < 8) { b.x += RndSigned() * amp; b.y += RndSigned() * amp; b.z += RndSigned() * amp; }
+				n = Wfx_Strip(n, a, b, j ? 0.06f : 0.13f, &cam, j ? Wfx_Col(200, 215, 255, 0.95f) : Wfx_Col(70, 100, 255, 0.85f));
+				a = b;
+			}
+		}
+		if (wfx_egon.hit) n = Wfx_Billboard(n, wfx_egon.b, 0.45f + RndF() * 0.2f, right, up, Wfx_Col(130, 165, 255, 0.9f), TILE_FLASH);
+		if (Camera.Active && Camera.Active->isThirdPerson) n = Wfx_Billboard(n, wfx_egon.a, 0.3f + RndF() * 0.1f, right, up, Wfx_Col(130, 165, 255, 0.9f), TILE_FLASH);
+	}
+
+	/* snarks and hornets that don't have a model */
+	for (i = 0; i < WFX_MAX_NPCS; i++)
+	{
+		struct WfxNpc* npc = &wfx_npcs[i];
+		if (!npc->used || Wfx_NpcEntity(npc)) continue;
+		if (npc->type == NPC_SNARK) n = Wfx_Billboard(n, npc->pos, 0.26f, right, up, Wfx_Col(215, 185, 100, 1.0f), TILE_SMOKE);
+		else n = Wfx_Billboard(n, npc->pos, 0.15f, right, up, npc->red ? Wfx_Col(255, 90, 50, 1.0f) : Wfx_Col(255, 190, 40, 1.0f), TILE_FIRE);
+	}
+
 	/* tracers: a short streak travelling to where the bullet hit */
 	for (i = 0; i < wfx_numTracers; i++)
 	{
@@ -1130,6 +1818,7 @@ static void Wfx_DrawWorld(void) {
 		case PK_FIRE:  n = Wfx_Billboard(n, p->pos, p->size, right, up, Wfx_Col(255, 255, 255, 0.95f * life), TILE_FIRE); break;
 		case PK_FLASH: n = Wfx_Billboard(n, p->pos, p->size, right, up, Wfx_Col(p->r, p->g, p->b, 1.0f), TILE_FLASH); break;
 		case PK_SPARK: n = Wfx_Billboard(n, p->pos, p->size, right, up, Wfx_Col(p->r, p->g, p->b, p->life < 0.15f ? p->life / 0.15f : 1.0f), TILE_DOT); break;
+		case PK_TRAIL: n = Wfx_Billboard(n, p->pos, p->size, right, up, Wfx_Col(p->r, p->g, p->b, life), TILE_DOT); break;
 		case PK_SHELL: n = Wfx_Billboard(n, p->pos, p->size, right, up, Wfx_Col(p->r, p->g, p->b, life < 0.2f ? life / 0.2f : 1.0f), TILE_DOT); break;
 		}
 	}
@@ -1179,7 +1868,9 @@ void WeaponFx_Render(float delta) {
 	if (delta < 0.0f) delta = 0.0f;
 
 	Wfx_RunDelayed();
+	Wfx_AutoTick();
 	MeshModel_UpdateViewModel(&Entities.CurPlayer->Base); /* so events happen in third person too */
+	Wfx_EgonTick(delta);
 	Wfx_Tick(delta);
 	Wfx_DrawWorld();
 }
@@ -1196,11 +1887,15 @@ void WeaponFx_Command(const cc_string* args) {
 	String_InitArray(msg, buffer);
 
 	if (String_CaselessEqualsConst(args, "on"))  WeaponFx_Enabled = true;
-	if (String_CaselessEqualsConst(args, "off")) WeaponFx_Enabled = false;
+	if (String_CaselessEqualsConst(args, "off")) { WeaponFx_Enabled = false; Wfx_EgonStop(false); }
+	if (String_CaselessEqualsConst(args, "reload")) {
+		Wfx_LoadEvents();
+		Chat_AddRaw("&eReread the &fevents&e folder");
+	}
 
 	String_Format1(&msg, "&eGun sounds and effects: &f%c", WeaponFx_Enabled ? "on" : "off");
 	Chat_Add(&msg);
-	Chat_AddRaw("&eUsage: &f/client gunfx [on|off]");
+	Chat_AddRaw("&eUsage: &f/client gunfx [on|off|reload]");
 	Chat_AddRaw("&eSounds are loaded from &faudio/weapons/ &e(.wav, 8 or 16 bit), named like in Half-Life");
 
 #ifndef CC_BUILD_NOSOUNDS
@@ -1208,6 +1903,9 @@ void WeaponFx_Command(const cc_string* args) {
 	{
 		if (wfx_sounds[i].state == 1) loaded++; else missing++;
 	}
+	String_InitArray(msg, buffer);
+	String_Format1(&msg, "&eEvent files used: &f%i (events/*.sc)", &wfx_eventsLoaded);
+	Chat_Add(&msg);
 	String_InitArray(msg, buffer);
 	String_Format2(&msg, "&eSounds so far: &f%i loaded, %i not found", &loaded, &missing);
 	Chat_Add(&msg);
@@ -1223,20 +1921,27 @@ void WeaponFx_Command(const cc_string* args) {
 
 static void Wfx_Init(void) {
 	Random_SeedFromCurrentTime(&wfx_rnd);
+	Wfx_LoadEvents();
 	MeshModel_ViewEvent   = Wfx_OnEvent;
 	MeshModel_ViewDraw    = Wfx_OnDraw;
 	MeshModel_ViewLight   = Wfx_Light;
 	MeshModel_ViewOverlay = Wfx_ViewOverlay;
 	Event_Register_(&GfxEvents.ContextLost,      NULL, Wfx_ContextLost);
 	Event_Register_(&GfxEvents.ContextRecreated, NULL, Wfx_ContextRecreated);
+	Event_Register_(&EntityEvents.Removed,       NULL, Wfx_OnEntityRemoved);
 }
 
-static void Wfx_Reset(void) { Wfx_ClearEffects(); }
+static void Wfx_Reset(void) {
+	Wfx_EgonStop(false);
+	Wfx_KillNpcs();
+	Wfx_ClearEffects();
+}
 
 static void Wfx_Free(void) {
 	MeshModel_ViewEvent = NULL; MeshModel_ViewDraw = NULL; MeshModel_ViewLight = NULL; MeshModel_ViewOverlay = NULL;
 	Event_Unregister_(&GfxEvents.ContextLost,      NULL, Wfx_ContextLost);
 	Event_Unregister_(&GfxEvents.ContextRecreated, NULL, Wfx_ContextRecreated);
+	Event_Unregister_(&EntityEvents.Removed,       NULL, Wfx_OnEntityRemoved);
 
 	Gfx_DeleteDynamicVb(&wfx_vb);
 	Gfx_DeleteTexture(&wfx_tex);

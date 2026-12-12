@@ -27,6 +27,8 @@ cc_bool ModelFile_NameOfListed(int n, cc_string* name);
 cc_bool ModelFile_ParseArg(const cc_string* arg, cc_string* file, cc_bool* reload);
 /* /client modelanim and /client fakeplayer anim. arg: auto, off, list, or an animation's name or number */
 void ModelFile_AnimCommand(struct Entity* e, const cc_string* arg);
+/* Makes an entity with a model from a file play the animation with that name on repeat. Returns false if there's no such animation */
+cc_bool ModelFile_PlayAnim(struct Entity* e, const char* name);
 /* /client modelbody and /client fakeplayer body. arg: nothing or list, a body number, "<part> <model>" or reset */
 /* Picks which model of each body part is drawn (heads, weapons, helmets...), the way Half-Life's "body" setting does */
 void ModelFile_BodyCommand(struct Entity* e, const cc_string* arg);

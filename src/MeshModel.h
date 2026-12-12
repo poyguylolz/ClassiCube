@@ -187,6 +187,8 @@ void MeshModel_UpdateViewModel(struct Entity* player);
 /* Where an attachment of the gun in the player's hands is, as of the last update: relative to the eye, x forward, y left, z up */
 /*  (the model's own coordinates, so the same space it's drawn in). Returns false if there's no such attachment */
 cc_bool MeshModel_ViewAttachment(int index, Vec3* pos);
+/* Whether the gun in the player's hands is just idling (it isn't drawing or playing an attack animation) */
+cc_bool MeshModel_ViewIdle(void);
 /* Set by WeaponFx: called when the animation of the player's gun passes an event. gun is 0 to MESH_NUM_GUNS - 1 */
 extern void (*MeshModel_ViewEvent)(int gun, int event, const char* options);
 /* Set by WeaponFx: called when the gun is taken out (chosen with /modelgun) */

@@ -350,9 +350,9 @@ static struct ChatCommand GunFxCommand = {
 	"GunFx", GunFx_Execute,
 	COMMAND_FLAG_SINGLEPLAYER_ONLY | COMMAND_FLAG_UNSPLIT_ARGS,
 	{
-		"&a/client gunfx [on|off]",
+		"&a/client gunfx [on|off|reload]",
 		"&eTurns the sounds and effects of the guns from &a/client modelgun&e on or off, and shows",
-		"&ewhich sounds (from audio/weapons/) were found.",
+		"&ewhich sounds (from audio/weapons/) were found. &areload &erereads the events folder.",
 	}
 };
 

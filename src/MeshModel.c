@@ -972,6 +972,8 @@ void MeshModel_UpdateViewModel(struct Entity* e) {
 	mesh_view.stamp = Game.Time;
 }
 
+cc_bool MeshModel_ViewIdle(void) { return mesh_view.oneShot1 == 0 && !mesh_view.attack; }
+
 cc_bool MeshModel_ViewAttachment(int index, Vec3* pos) {
 	const struct MeshModel* m = mesh_view.model;
 	const struct MeshAttach* a;

@@ -1600,6 +1600,18 @@ cc_bool ModelFile_ParseArg(const cc_string* arg, cc_string* file, cc_bool* reloa
 	return true;
 }
 
+cc_bool ModelFile_PlayAnim(struct Entity* e, const char* name) {
+	struct FileModel* f = MF_FindByModel(e->Model);
+	struct MeshModel* m = f ? f->mesh : NULL;
+	int i;
+	if (!m || !m->numAnims) return false;
+
+	i = MeshModel_FindAnim(m, name);
+	if (i < 0) return false;
+	e->FileAnim = (cc_int16)(i + 1);
+	return true;
+}
+
 void ModelFile_AnimCommand(struct Entity* e, const cc_string* arg) {
 	struct FileModel* f = MF_FindByModel(e->Model);
 	struct MeshModel* m = f ? f->mesh : NULL;
