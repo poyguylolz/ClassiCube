@@ -346,6 +346,35 @@ static void GunFx_Execute(const cc_string* args, int argsCount) {
 	WeaponFx_Command(argsCount ? args : &empty);
 }
 
+extern float holdfire_delay;
+static void HoldFire_Execute(const cc_string* args, int argsCount) {
+	cc_string msg; char buffer[STRING_SIZE];
+	int ms;
+	if (argsCount && String_CaselessEqualsConst(args, "off")) holdfire_delay = 0.0f;
+	else if (argsCount && Convert_ParseInt(args, &ms) && ms >= 10 && ms <= 1000) holdfire_delay = ms / 1000.0f;
+	else if (argsCount) { Chat_AddRaw("&e/client: &cUse &a/client holdfire <10 to 1000>&c (milliseconds) or &aoff"); return; }
+
+	String_InitArray(msg, buffer);
+	if (holdfire_delay > 0.0f) {
+		ms = (int)(holdfire_delay * 1000.0f + 0.5f);
+		String_Format1(&msg, "&e/client: &fHolding break clicks the server every &a%i&f ms", &ms);
+	} else {
+		String_AppendConst(&msg, "&e/client: &fHolding break clicks the server at the usual 4 a second");
+	}
+	Chat_Add(&msg);
+}
+
+static struct ChatCommand HoldFireCommand = {
+	"HoldFire", HoldFire_Execute,
+	COMMAND_FLAG_UNSPLIT_ARGS,
+	{
+		"&a/client holdfire [ms|off]",
+		"&eWhile break is held, the server gets a click every &ams&e (default 100) instead of 4 a second, so",
+		"&eautomatic guns of servers work, also on phones. Block breaking is still limited. Holding a",
+		"&eautomatic &amodelgun&e (9mmar, hgun) always clicks at the gun's own rate.",
+	}
+};
+
 static struct ChatCommand GunFxCommand = {
 	"GunFx", GunFx_Execute,
 	COMMAND_FLAG_SINGLEPLAYER_ONLY | COMMAND_FLAG_UNSPLIT_ARGS,
@@ -1825,6 +1854,7 @@ static void OnInit(void) {
 	Commands_Register(&ModelColorCommand);
 	Commands_Register(&ModelGunCommand);
 	Commands_Register(&GunFxCommand);
+	Commands_Register(&HoldFireCommand);
 	Commands_Register(&SkinCommand);
 	Commands_Register(&TeleportCommand);
 	Commands_Register(&ClearDeniedCommand);

@@ -101,20 +101,20 @@ struct MeshModel* (*MeshModel_GunLookup)(int gun);
 /* The weapons of Half-Life's deathmatch. "anim" is what the player model's animations call them ("ref_aim_shotgun") */
 /*  and "file" is the model of the gun as held by a player */
 static const struct MeshGun mesh_guns[MESH_NUM_GUNS] = {
-	{ "crowbar",                    "crowbar",   "p_crowbar.mdl",    NULL,            "v_crowbar.mdl",    NULL },
-	{ "glock 9mmhandgun 9mm pistol","onehanded", "p_9mmhandgun.mdl", NULL,            "v_9mmhandgun.mdl", "v_glock.mdl" },
-	{ "python 357 magnum",          "python",    "p_357.mdl",        "p_python.mdl",  "v_357.mdl",        "v_python.mdl" },
-	{ "9mmar mp5 smg ar",           "mp5",       "p_9mmar.mdl",      "p_mp5.mdl",     "v_9mmar.mdl",      "v_mp5.mdl" },
-	{ "shotgun spas",               "shotgun",   "p_shotgun.mdl",    NULL,            "v_shotgun.mdl",    NULL },
-	{ "crossbow bow",               "bow",       "p_crossbow.mdl",   NULL,            "v_crossbow.mdl",   NULL },
-	{ "rpg rocket",                 "rpg",       "p_rpg.mdl",        NULL,            "v_rpg.mdl",        NULL },
-	{ "gauss tau",                  "gauss",     "p_gauss.mdl",      NULL,            "v_gauss.mdl",      NULL },
-	{ "egon gluon",                 "egon",      "p_egon.mdl",       NULL,            "v_egon.mdl",       NULL },
-	{ "hornetgun hive hgun",        "hive",      "p_hgun.mdl",       "p_hornetgun.mdl","v_hgun.mdl",      "v_hornetgun.mdl" },
-	{ "handgrenade grenade",        "grenade",   "p_grenade.mdl",    "p_handgrenade.mdl","v_grenade.mdl", "v_handgrenade.mdl" },
-	{ "satchel",                    "satchel",   "p_satchel.mdl",    NULL,            "v_satchel.mdl",    NULL },
-	{ "tripmine trip",              "trip",      "p_tripmine.mdl",   NULL,            "v_tripmine.mdl",   NULL },
-	{ "snark squeak",               "squeak",    "p_squeak.mdl",     NULL,            "v_squeak.mdl",     NULL },
+	{ "crowbar",                    "crowbar",   "p_crowbar.mdl",    NULL,            "v_crowbar.mdl",    NULL, NULL, NULL },
+	{ "glock 9mmhandgun 9mm pistol","onehanded", "p_9mmhandgun.mdl", NULL,            "v_9mmhandgun.mdl", "v_glock.mdl", NULL, NULL },
+	{ "python 357 magnum",          "python",    "p_357.mdl",        "p_python.mdl",  "v_357.mdl",        "v_python.mdl", NULL, NULL },
+	{ "9mmar mp5 smg ar",           "mp5",       "p_9mmar.mdl",      "p_mp5.mdl",     "v_9mmar.mdl",      "v_mp5.mdl", NULL, NULL },
+	{ "shotgun spas",               "shotgun",   "p_shotgun.mdl",    NULL,            "v_shotgun.mdl",    NULL, NULL, NULL },
+	{ "crossbow bow",               "bow",       "p_crossbow.mdl",   NULL,            "v_crossbow.mdl",   NULL, NULL, NULL },
+	{ "rpg rocket",                 "rpg",       "p_rpg.mdl",        NULL,            "v_rpg.mdl",        NULL, NULL, NULL },
+	{ "gauss tau",                  "gauss",     "p_gauss.mdl",      NULL,            "v_gauss.mdl",      NULL, NULL, NULL },
+	{ "egon gluon",                 "egon",      "p_egon.mdl",       NULL,            "v_egon.mdl",       NULL, NULL, NULL },
+	{ "hornetgun hive hgun",        "hive",      "p_hgun.mdl",       "p_hornetgun.mdl","v_hgun.mdl",      "v_hornetgun.mdl", NULL, NULL },
+	{ "handgrenade grenade",        "grenade",   "p_grenade.mdl",    "p_handgrenade.mdl","v_grenade.mdl", "v_handgrenade.mdl", NULL, NULL },
+	{ "satchel",                    "satchel",   "p_satchel.mdl",    NULL,            "v_satchel.mdl",    NULL, "p_satchel_radio.mdl", "v_satchel_radio.mdl" },
+	{ "tripmine trip",              "trip",      "p_tripmine.mdl",   NULL,            "v_tripmine.mdl",   NULL, NULL, NULL },
+	{ "snark squeak",               "squeak",    "p_squeak.mdl",     NULL,            "v_squeak.mdl",     NULL, NULL, NULL },
 };
 
 void MeshPose_Init(struct MeshPose* pose) {
@@ -769,6 +769,8 @@ static cc_bool Mesh_HasChrome(const struct MeshModel* m) {
 
 /* Draws the gun a player is holding. The gun model has bones named like the player's ones (usually the right hand), */
 /*  and those follow the player, so it ends up in the hand whatever the player is doing. This is how the game does it too. */
+static int Mesh_GunId(const struct Entity* e) { return e->FileGun - 1 + (e->FileGunAlt ? MESH_GUN_ALT : 0); }
+
 static void Mesh_DrawGun(const struct MeshModel* player, const struct Entity* e, const float* pmats, PackedCol base, const struct MeshChrome* chrome) {
 	const struct MeshModel* gun;
 	struct MeshPose pose;
@@ -776,7 +778,7 @@ static void Mesh_DrawGun(const struct MeshModel* player, const struct Entity* e,
 	int i, j;
 
 	if (!MeshModel_GunLookup || !player->boneNames) return;
-	gun = MeshModel_GunLookup(e->FileGun - 1);
+	gun = MeshModel_GunLookup(Mesh_GunId(e));
 	if (!gun || !gun->numVerts || !gun->EvalBones || !gun->boneNames || !gun->boneParents) return;
 
 	MeshPose_Init(&pose);
@@ -820,7 +822,7 @@ static void MeshModel_Draw(struct Entity* e) {
 	m->EvalBones(m, &pose, mats);
 	if (e->FileColors && m->numRemaps) variant = Mesh_GetVariant(m, e->FileTopColor, e->FileBottomColor);
 
-	if (e->FileGun > 0 && MeshModel_GunLookup) gun = MeshModel_GunLookup(e->FileGun - 1);
+	if (e->FileGun > 0 && MeshModel_GunLookup) gun = MeshModel_GunLookup(Mesh_GunId(e));
 	chrome.ok = false;
 	if (Mesh_HasChrome(m) || (gun && Mesh_HasChrome(gun))) Mesh_SetupChrome(m, e, &chrome);
 
@@ -844,6 +846,7 @@ static struct {
 	struct EntityMdlAnim st;
 	int oneShot1;               /* an animation that plays once, drawing the gun or using it, + 1. 0 = none */
 	cc_bool restart, attack, attackHit;
+	cc_bool playReq; const char* playName[2]; int playIndex; /* MeshModel_ViewPlay */
 	int swing;                  /* the crowbar swings differently each time */
 	double stamp;               /* when it was last updated (Game.Time), so that happens once a frame */
 	struct MeshModel* model;    /* the model that was updated, and the bone matrices of its pose */
@@ -854,7 +857,7 @@ static struct {
 static struct MeshModel* Mesh_ViewOf(const struct Entity* e) {
 	struct MeshModel* m;
 	if (e->FileGun <= 0 || !MeshModel_ViewLookup) return NULL;
-	m = MeshModel_ViewLookup(e->FileGun - 1);
+	m = MeshModel_ViewLookup(Mesh_GunId(e));
 	return (m && m->numVerts && m->EvalBones && m->AnimInfo) ? m : NULL;
 }
 
@@ -867,21 +870,78 @@ void MeshModel_ViewModelAttack(cc_bool hit) {
 }
 void MeshModel_ViewModelClick(void) { MeshModel_ViewModelAttack(false); }
 
-/* Which animation is the attack. Most guns have one ("shoot", "fire1"...), but the crowbar swings three different ways, and */
-/*  has different animations for hitting something and for missing */
+/* Which animation is the attack. Each gun has its own (Half-Life's models name them differently, and number them as in the */
+/*  weapon code of the HL SDK, so that's used if there's no animation with the usual name). Several of them are picked from at random */
+struct MeshAttack { const char* names[4]; signed char index[5]; };
+static const struct MeshAttack mesh_attacks[MESH_NUM_GUNS] = {
+	/* crowbar    */ { { NULL },                                  { -1 } }, /* see below */
+	/* glock      */ { { "shoot" },                               { 3, -1 } },
+	/* python     */ { { "fire1", "fire" },                       { 2, -1 } },
+	/* mp5        */ { { "fire1", "fire2", "fire3" },             { 5, 6, 7, -1 } },
+	/* shotgun    */ { { "fire" },                                { 1, -1 } },
+	/* crossbow   */ { { "fire1" },                               { 4, -1 } },
+	/* rpg        */ { { "fire2", "fire" },                       { 3, -1 } },
+	/* gauss      */ { { "fire2", "fire" },                       { 6, -1 } },
+	/* egon       */ { { "fire1", "fire2", "fire3", "fire4" },    { 5, 6, 7, 8, -1 } },
+	/* hornetgun  */ { { "shoot" },                               { 5, -1 } },
+	/* handgrenade*/ { { "throw1" },                              { 3, -1 } },
+	/* satchel    */ { { "throw", "drop" },                       { 3, -1 } },
+	/* tripmine   */ { { "arm1", "arm2" },                        { 2, 3, -1 } },
+	/* snark      */ { { "throw" },                               { 5, -1 } }
+};
+
+static int Mesh_PickRandom(const int* found, int n) {
+	static cc_uint32 seed = 12345;
+	seed = seed * 1664525u + 1013904223u;
+	return found[(seed >> 16) % (cc_uint32)n];
+}
+
 static int Mesh_ViewAttackAnim(struct MeshModel* m, int gun, cc_bool hit) {
-	static const char* const hitNames[3]  = { "attack1", "attack2", "attack3" };
-	static const char* const missNames[3] = { "attack1miss", "attack2miss", "attack3miss" };
-	int a = -1, n;
+	/* the crowbar swings three different ways, which are different for hitting something and for missing */
+	static const signed char crowbarHit[3]  = { 3, 6, 8 };
+	static const signed char crowbarMiss[3] = { 4, 5, 7 };
+	static const char* const hitNames[3]  = { "attack1", "attack2hit", "attack3hit" };
+	static const char* const missNames[3] = { "attack1miss", "attack2", "attack3" };
+	const struct MeshAttack* at;
+	int found[8], n = 0, i, a;
 
 	if (gun == 0) {
-		n = mesh_view.swing++ % 3;
-		a = hit ? Mesh_FindAny(m, hitNames[n], NULL, NULL) : Mesh_FindAny(m, missNames[n], hitNames[n], NULL);
+		int swing = mesh_view.swing++ % 3;
+		if (m->numAnims >= 9) return hit ? crowbarHit[swing] : crowbarMiss[swing];
+		a = hit ? Mesh_FindAny(m, hitNames[swing], "attack1", NULL) : Mesh_FindAny(m, missNames[swing], "attack1miss", "attack1");
 		if (a >= 0) return a;
 	}
+	if (gun < 0 || gun >= MESH_NUM_GUNS) gun = 0;
+	at = &mesh_attacks[gun];
+
+	/* animations called exactly that, then ones with it in the name, then the number in Half-Life's weapon code */
+	for (i = 0; i < 4 && at->names[i]; i++)
+	{
+		for (a = 0; a < m->numAnims; a++) { if (Mesh_NameIs(m->animNames[a], at->names[i])) { found[n++] = a; break; } }
+	}
+	if (!n) {
+		for (i = 0; i < 4 && at->names[i]; i++)
+		{
+			for (a = 0; a < m->numAnims; a++) { if (Mesh_NameHas(m->animNames[a], at->names[i])) { found[n++] = a; break; } }
+		}
+	}
+	if (!n) {
+		for (i = 0; i < 5 && at->index[i] >= 0; i++)
+		{
+			if (at->index[i] < m->numAnims) found[n++] = at->index[i];
+		}
+	}
+	if (n) return Mesh_PickRandom(found, n);
+
 	a = Mesh_FindAny(m, "attack1", "fire1", "shoot");
-	if (a < 0) a = Mesh_FindAny(m, "fire", "throw1", "attack");
+	if (a < 0) a = Mesh_FindAny(m, "fire", "throw", "attack");
 	return a;
+}
+
+void MeshModel_ViewPlay(const char* name, const char* name2, int hlIndex, cc_bool shot) {
+	mesh_view.playReq = true;
+	mesh_view.playName[0] = name; mesh_view.playName[1] = name2; mesh_view.playIndex = hlIndex;
+	if (shot) { mesh_shot.time = Game.Time; mesh_shot.serial++; if (!mesh_shot.serial) mesh_shot.serial = 1; }
 }
 
 /* Tells WeaponFx about the events that the animation passed between two frames (from is -1 when it has just started) */
@@ -904,27 +964,37 @@ static void Mesh_ViewEvents(const struct MeshModel* m, int gun, int seq, float f
 
 /* Plays like Half-Life's first person guns: the gun is drawn when it's taken out, then idles, then plays its attack */
 /*  animation when used, and goes back to idling. Animations blend into each other like they do for everything else */
-static void Mesh_ViewPose(struct MeshModel* m, int gun, struct MeshPose* pose) {
+static void Mesh_ViewPose(struct MeshModel* m, int id, struct MeshPose* pose) {
 	struct EntityMdlAnim* st = &mesh_view.st;
 	struct MeshAnimInfo info;
 	double now = Game.Time;
 	float dt, mix, from;
-	int target, a;
+	int target, a, idx = (id % MESH_GUN_ALT) - 1; /* the MeshGun; id is that + 1, and + MESH_GUN_ALT in its other form */
 
 	MeshPose_Init(pose);
 	pose->time = now;
 
-	if (gun != mesh_view.gun) {
-		/* a different gun: it gets drawn */
+	if (id != mesh_view.gun) {
+		/* a different gun, or the same one in its other form: it gets drawn. (A request made before that stays) */
+		cc_bool attack = mesh_view.attack, hit = mesh_view.attackHit, play = mesh_view.playReq;
+		const char* n0 = mesh_view.playName[0]; const char* n1 = mesh_view.playName[1]; int pi = mesh_view.playIndex;
 		Mem_Set(&mesh_view, 0, sizeof(mesh_view));
-		mesh_view.gun = gun;
+		mesh_view.attack = attack; mesh_view.attackHit = hit;
+		mesh_view.playReq = play; mesh_view.playName[0] = n0; mesh_view.playName[1] = n1; mesh_view.playIndex = pi;
+		mesh_view.gun = id;
 		a = Mesh_FindAny(m, "draw", "deploy", "pullout");
 		if (a >= 0) mesh_view.oneShot1 = a + 1;
-		if (MeshModel_ViewDraw) MeshModel_ViewDraw(gun - 1);
+		if (MeshModel_ViewDraw) MeshModel_ViewDraw(idx);
 	}
 	if (mesh_view.attack) {
 		mesh_view.attack = false;
-		a = Mesh_ViewAttackAnim(m, gun - 1, mesh_view.attackHit);
+		a = Mesh_ViewAttackAnim(m, idx, mesh_view.attackHit);
+		if (a >= 0) { mesh_view.oneShot1 = a + 1; mesh_view.restart = true; }
+	}
+	if (mesh_view.playReq) { /* MeshModel_ViewPlay */
+		mesh_view.playReq = false;
+		a = Mesh_FindAny(m, mesh_view.playName[0], mesh_view.playName[1], NULL);
+		if (a < 0 && mesh_view.playIndex >= 0 && mesh_view.playIndex < m->numAnims) a = mesh_view.playIndex;
 		if (a >= 0) { mesh_view.oneShot1 = a + 1; mesh_view.restart = true; }
 	}
 
@@ -952,7 +1022,7 @@ static void Mesh_ViewPose(struct MeshModel* m, int gun, struct MeshPose* pose) {
 		from = -1.0f;
 	}
 	Mesh_AdvanceFrame(m, NULL, st->seq, &st->frame, dt, 0.0f, 1.0f);
-	Mesh_ViewEvents(m, gun - 1, st->seq, from, st->frame);
+	Mesh_ViewEvents(m, idx, st->seq, from, st->frame);
 
 	pose->anim = st->seq; pose->frame = st->frame;
 	mix = 1.0f - (float)(now - st->seqStart) / MESH_BLEND_TIME;
@@ -966,7 +1036,7 @@ void MeshModel_UpdateViewModel(struct Entity* e) {
 	if (!m) { mesh_view.gun = 0; mesh_view.model = NULL; return; }
 	if (mesh_view.model == m && mesh_view.stamp == Game.Time) return;
 
-	Mesh_ViewPose(m, e->FileGun, &pose);
+	Mesh_ViewPose(m, e->FileGun + (e->FileGunAlt ? MESH_GUN_ALT : 0), &pose);
 	m->EvalBones(m, &pose, mesh_view.mats);
 	mesh_view.model = m;
 	mesh_view.stamp = Game.Time;

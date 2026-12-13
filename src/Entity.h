@@ -138,6 +138,8 @@ struct Entity {
 	int FileBody;
 	/* Half-Life deathmatch player models: the gun that's held, as a MeshGun index + 1 (0 = none) */
 	cc_uint8 FileGun;
+	/* 1 = the gun is its alternate model (the satchel is in its radio form), see MeshGun.fileAlt */
+	cc_uint8 FileGunAlt;
 	/* Half-Life .mdl models: what each entity's animations are doing, so they start from their first frame, blend into each other, */
 	/*  and the legs of player models can turn towards where they're moving (see MeshModel.c) */
 	struct EntityMdlAnim FileState;

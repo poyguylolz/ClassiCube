@@ -58,6 +58,12 @@ typedef cc_bool (*BindTriggered)(int key, struct InputDevice* device);
 typedef void    (*BindReleased)(int key, struct InputDevice* device);
 /* Gets whether the given input binding is currently being triggered */
 CC_API cc_bool KeyBind_IsPressed(InputBind binding);
+/* Whether the break button is being held: a mouse button, a key, a latched hold-click, or on touch screens a finger held on the world */
+/*  (in delete mode). Unlike KeyBind_IsPressed(BIND_DELETE_BLOCK) this works for all of them. */
+cc_bool InputHandler_BreakHeld(void);
+/* While break is held, how many seconds are between the clicks that are sent to the server (PlayerClick, for servers whose */
+/*  guns work from them), instead of the 4 a second that holding it normally gives. 0 = like normal. /client holdfire */
+extern float holdfire_delay;
 
 /* Callback behaviour for when the given input binding is triggered */
 extern BindTriggered Bind_OnTriggered[BIND_COUNT];

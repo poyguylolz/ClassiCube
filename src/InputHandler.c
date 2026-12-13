@@ -10,6 +10,7 @@
 #include "Utils.h"
 #include "Server.h"
 #include "HeldBlockRenderer.h"
+#include "WeaponFx.h"
 #include "Game.h"
 #include "ExtMath.h"
 #include "Camera.h"
@@ -421,6 +422,8 @@ static void InputHandler_DeleteBlock(void) {
 static void InputHandler_PlaceBlock(void) {
 	IVec3 pos;
 	BlockID old, block;
+	/* the satchel's other button throws another satchel, instead of placing a block */
+	if (WeaponFx_Secondary()) return;
 	pos = Game_SelectedPos.translatedPos;
 	if (!Game_SelectedPos.valid || !World_Contains(pos.x, pos.y, pos.z)) return;
 
@@ -485,6 +488,15 @@ static cc_bool HoldClick_Toggle(int button) {
 	return false;
 }
 
+/* Whether the break button is held (see InputHandler.h) */
+cc_bool InputHandler_BreakHeld(void) {
+	cc_bool left = input_buttonsDown[MOUSE_LEFT];
+#ifdef CC_BUILD_TOUCH
+	if (Input_TouchMode) left = (Input_HoldMode == INPUT_MODE_DELETE) && AnyBlockTouches();
+#endif
+	return (left || hold_left) && !Gui.InputGrab;
+}
+
 /* Silent aim (see Aimbot_FindTarget in Game.c), only for /client aimbot silent */
 /* click: around a click, snap what the SERVER sees to the nearest player,     */
 /* click, then snap back - your own view never moves.                          */
@@ -523,6 +535,33 @@ static cc_bool SilentClick(int button, cc_bool keepHeld) {
 	return true;
 }
 
+/* Holding break only clicks 4 times a second (below), so that it can't wipe out a map in no time. But that's too slow for */
+/*  automatic guns: the ones of /client modelgun, and the ones of servers, which go by the clicks they're sent. So while break */
+/*  is held, extra clicks are sent as often as the gun needs. They're clicks for the server and the gun only, so what the */
+/*  held button breaks is still limited to 4 a second. */
+float holdfire_delay = 0.1f;
+static float holdFireAcc;
+
+static void HoldFire_Tick(float delta) {
+	float delay = WeaponFx_AutoDelay(); /* an automatic gun held in the hand fires at its own rate */
+	cc_bool gun = delay > 0.0f;
+	if (!gun) delay = Server.SupportsPlayerClick ? holdfire_delay : 0.0f;
+	if (aimbot_enabled && aimbot_silent == 1) delay = 0.0f; /* that has its own timer */
+
+	if (delay <= 0.0f || !InputHandler_BreakHeld()) { holdFireAcc = 0.0f; return; }
+	holdFireAcc += delta;
+	if (holdFireAcc < delay) return;
+
+	holdFireAcc -= delay;
+	if (holdFireAcc > delay) holdFireAcc = 0.0f; /* a slow frame doesn't make it fire a burst */
+
+	if (Server.SupportsPlayerClick) { /* the same packet that holding break sends, only more often */
+		input_pickingId = -1;
+		MouseStateUpdate(MOUSE_LEFT, true);
+	}
+	if (gun) WeaponFx_Fire();
+}
+
 void InputHandler_Tick(float delta) {
 	cc_bool left, middle, right;
 	cc_bool trigLeft = false, trigRight = false;
@@ -530,6 +569,7 @@ void InputHandler_Tick(float delta) {
 	
 	input_deltaAcc += delta;
 	if (Gui.InputGrab) return;
+	HoldFire_Tick(delta);
 
 	if (!holdclick_enabled && (hold_left || hold_right)) { /* feature switched off while latched */
 		if (hold_left  && input_buttonsDown[MOUSE_LEFT])  MouseStateRelease(MOUSE_LEFT);

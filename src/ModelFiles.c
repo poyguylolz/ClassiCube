@@ -636,14 +636,31 @@ static struct FileModel* MF_Alloc(void) {
 static struct MeshModel* mf_guns[MESH_NUM_GUNS];
 /* and the models of the same guns as the player holding them sees them (first person) */
 static struct MeshModel* mf_views[MESH_NUM_GUNS];
-static struct MeshModel* MF_GunLookup(int gun)  { return (gun >= 0 && gun < MESH_NUM_GUNS) ? mf_guns[gun]  : NULL; }
-static struct MeshModel* MF_ViewLookup(int gun) { return (gun >= 0 && gun < MESH_NUM_GUNS) ? mf_views[gun] : NULL; }
+/* and the models of the guns that have another form (the satchel as a radio), which are asked for with MESH_GUN_ALT added */
+static struct MeshModel* mf_gunsAlt[MESH_NUM_GUNS];
+static struct MeshModel* mf_viewsAlt[MESH_NUM_GUNS];
+static struct MeshModel* MF_GunLookup(int gun) {
+	if (gun >= MESH_GUN_ALT) { /* the other form, or if it's not there, the usual one */
+		gun -= MESH_GUN_ALT;
+		if (gun >= 0 && gun < MESH_NUM_GUNS && mf_gunsAlt[gun]) return mf_gunsAlt[gun];
+	}
+	return (gun >= 0 && gun < MESH_NUM_GUNS) ? mf_guns[gun] : NULL;
+}
+static struct MeshModel* MF_ViewLookup(int gun) {
+	if (gun >= MESH_GUN_ALT) {
+		gun -= MESH_GUN_ALT;
+		if (gun >= 0 && gun < MESH_NUM_GUNS && mf_viewsAlt[gun]) return mf_viewsAlt[gun];
+	}
+	return (gun >= 0 && gun < MESH_NUM_GUNS) ? mf_views[gun] : NULL;
+}
 static void MF_FreeGuns(void) {
 	int i;
 	for (i = 0; i < MESH_NUM_GUNS; i++)
 	{
 		if (mf_guns[i])  { MeshModel_Free(mf_guns[i]);  mf_guns[i]  = NULL; }
 		if (mf_views[i]) { MeshModel_Free(mf_views[i]); mf_views[i] = NULL; }
+		if (mf_gunsAlt[i])  { MeshModel_Free(mf_gunsAlt[i]);  mf_gunsAlt[i]  = NULL; }
+		if (mf_viewsAlt[i]) { MeshModel_Free(mf_viewsAlt[i]); mf_viewsAlt[i] = NULL; }
 	}
 }
 
@@ -659,6 +676,8 @@ static void MF_ContextLost(void* obj) {
 	{
 		if (mf_guns[i])  MeshModel_ContextLost(mf_guns[i]);
 		if (mf_views[i]) MeshModel_ContextLost(mf_views[i]);
+		if (mf_gunsAlt[i])  MeshModel_ContextLost(mf_gunsAlt[i]);
+		if (mf_viewsAlt[i]) MeshModel_ContextLost(mf_viewsAlt[i]);
 	}
 	MeshModel_FreeSharedBuffers();
 }
@@ -676,6 +695,8 @@ static void MF_ContextRecreated(void* obj) {
 	{
 		if (mf_guns[i])  MeshModel_ContextRecreated(mf_guns[i]);
 		if (mf_views[i]) MeshModel_ContextRecreated(mf_views[i]);
+		if (mf_gunsAlt[i])  MeshModel_ContextRecreated(mf_gunsAlt[i]);
+		if (mf_viewsAlt[i]) MeshModel_ContextRecreated(mf_viewsAlt[i]);
 	}
 }
 
@@ -1843,7 +1864,7 @@ static cc_bool MF_ReadCI(const cc_string* dir, const char* name, cc_string* path
 
 /* Loads the model of a gun, if it isn't already. Looks in the folder of the player model, then in the models folder. */
 /*  Returns an error message, or NULL when the gun is loaded */
-static const char* MF_LoadGun(int gun, cc_bool view, const cc_string* playerPath, char* foundFile) {
+static const char* MF_LoadGun(int gun, cc_bool view, cc_bool alt, const cc_string* playerPath, char* foundFile) {
 	static const cc_string modelsDir = String_FromConst(BB_MODELS_DIR "/");
 	const struct MeshGun* g = MeshGun_Get(gun);
 	cc_string dirs[2], path;
@@ -1852,8 +1873,9 @@ static const char* MF_LoadGun(int gun, cc_bool view, const cc_string* playerPath
 	struct MeshModel* m;
 	const char* err;
 
-	struct MeshModel** slot = view ? &mf_views[gun] : &mf_guns[gun];
+	struct MeshModel** slot = alt ? (view ? &mf_viewsAlt[gun] : &mf_gunsAlt[gun]) : (view ? &mf_views[gun] : &mf_guns[gun]);
 	if (!g) return "no such gun";
+	if (alt && !(view ? g->viewAlt : g->fileAlt)) return "no other form";
 	if (*slot) return NULL;
 	MeshModel_GunLookup  = MF_GunLookup;
 	MeshModel_ViewLookup = MF_ViewLookup;
@@ -1867,7 +1889,7 @@ static const char* MF_LoadGun(int gun, cc_bool view, const cc_string* playerPath
 	{
 		for (f = 0; f < 2; f++)
 		{
-			const char* file = view ? (f == 0 ? g->view : g->view2) : (f == 0 ? g->file : g->file2);
+			const char* file = alt ? (f == 0 ? (view ? g->viewAlt : g->fileAlt) : NULL) : (view ? (f == 0 ? g->view : g->view2) : (f == 0 ? g->file : g->file2));
 			if (!file) continue;
 			if (!MF_ReadCI(&dirs[d], file, &path, &data, &len)) continue;
 
@@ -1920,7 +1942,7 @@ void ModelFile_GunCommand(struct Entity* e, const cc_string* arg) {
 	e->FileGun = (cc_uint8)(gun + 1);
 
 	path = f ? String_FromReadonly(f->desc) : String_FromReadonly("");
-	err = MF_LoadGun(gun, false, &path, fileBuf);
+	err = MF_LoadGun(gun, false, false, &path, fileBuf);
 	if (err) {
 		cc_string what = String_FromReadonly(g->file);
 		Chat_Add2("&e/client: &fHolding &a%c&f, but its model &c%s&f couldn't be loaded: ", g->anim, &what);
@@ -1931,7 +1953,7 @@ void ModelFile_GunCommand(struct Entity* e, const cc_string* arg) {
 	}
 
 	/* and the model it has in first person, which is what's seen in your own view */
-	err = MF_LoadGun(gun, true, &path, fileBuf);
+	err = MF_LoadGun(gun, true, false, &path, fileBuf);
 	if (err) {
 		cc_string what = String_FromReadonly(g->view);
 		Chat_Add2("&e/client: &7No first person model: &f%s&7 (%c)", &what, err);
@@ -1942,4 +1964,11 @@ void ModelFile_GunCommand(struct Entity* e, const cc_string* arg) {
 	if (m->gunAim[gun] < 0) {
 		Chat_Add1("&e/client: &7This model has no &fref_aim_%c&7 animation, so its arms won't change.", g->anim);
 	}
+
+	/* the models of its other form, if it has one (the satchel's radio). It works without them, with the usual model */
+	if (g->fileAlt) {
+		MF_LoadGun(gun, false, true, &path, fileBuf);
+		MF_LoadGun(gun, true,  true, &path, fileBuf);
+	}
+	e->FileGunAlt = 0;
 }

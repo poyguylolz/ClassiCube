@@ -79,7 +79,11 @@ struct MeshGun {
 	const char* file2; /* the same under another name, or NULL */
 	const char* view;  /* the model of the gun as seen by the player holding it (first person) */
 	const char* view2; /* the same under another name, or NULL */
+	const char* fileAlt; /* the held model while the gun is in its other form (the satchel's radio), or NULL */
+	const char* viewAlt; /* the same in first person */
 };
+/* Added to a MeshGun index to ask for its other form (see Entity.FileGunAlt) */
+#define MESH_GUN_ALT 100
 #define MESH_NUM_GUNS 14
 
 /* An event of an animation (Half-Life "AE_" events): at frame 'frame' of animation 'anim', something should happen. */
@@ -187,6 +191,10 @@ void MeshModel_UpdateViewModel(struct Entity* player);
 /* Where an attachment of the gun in the player's hands is, as of the last update: relative to the eye, x forward, y left, z up */
 /*  (the model's own coordinates, so the same space it's drawn in). Returns false if there's no such attachment */
 cc_bool MeshModel_ViewAttachment(int index, Vec3* pos);
+/* Plays an animation of the gun in the player's hands once. It's the first of the two names that there is an animation called, */
+/*  and if neither, the animation with Half-Life's number for it (hlIndex, -1 for none). With shot, the player model does its */
+/*  shooting animation too (third person) */
+void MeshModel_ViewPlay(const char* name, const char* name2, int hlIndex, cc_bool shot);
 /* Whether the gun in the player's hands is just idling (it isn't drawing or playing an attack animation) */
 cc_bool MeshModel_ViewIdle(void);
 /* Set by WeaponFx: called when the animation of the player's gun passes an event. gun is 0 to MESH_NUM_GUNS - 1 */
