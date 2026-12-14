@@ -347,17 +347,24 @@ static void GunFx_Execute(const cc_string* args, int argsCount) {
 }
 
 extern float holdfire_delay;
+extern cc_bool holdfire_once;
 static void HoldFire_Execute(const cc_string* args, int argsCount) {
 	cc_string msg; char buffer[STRING_SIZE];
 	int ms;
-	if (argsCount && String_CaselessEqualsConst(args, "off")) holdfire_delay = 0.0f;
-	else if (argsCount && Convert_ParseInt(args, &ms) && ms >= 10 && ms <= 1000) holdfire_delay = ms / 1000.0f;
-	else if (argsCount) { Chat_AddRaw("&e/client: &cUse &a/client holdfire <10 to 1000>&c (milliseconds) or &aoff"); return; }
+	if (argsCount && String_CaselessEqualsConst(args, "off")) { holdfire_delay = -1.0f; holdfire_once = false; }
+	else if (argsCount && String_CaselessEqualsConst(args, "once")) { holdfire_once = true; }
+	else if (argsCount && String_CaselessEqualsConst(args, "repeat")) { holdfire_once = false; if (holdfire_delay < 0.0f) holdfire_delay = 0.1f; }
+	else if (argsCount && Convert_ParseInt(args, &ms) && ms >= 0 && ms <= 1000) { holdfire_delay = ms / 1000.0f; holdfire_once = false; }
+	else if (argsCount) { Chat_AddRaw("&e/client: &cUse &a/client holdfire <0 to 1000>&c (milliseconds), &aoff&c, &aonce&c or &arepeat"); return; }
 
 	String_InitArray(msg, buffer);
-	if (holdfire_delay > 0.0f) {
+	if (holdfire_once) {
+		String_AppendConst(&msg, "&e/client: &fHolding break sends a single click, for servers with semi automatic guns");
+	} else if (holdfire_delay > 0.0f) {
 		ms = (int)(holdfire_delay * 1000.0f + 0.5f);
 		String_Format1(&msg, "&e/client: &fHolding break clicks the server every &a%i&f ms", &ms);
+	} else if (holdfire_delay == 0.0f) {
+		String_AppendConst(&msg, "&e/client: &fHolding break clicks the server every frame");
 	} else {
 		String_AppendConst(&msg, "&e/client: &fHolding break clicks the server at the usual 4 a second");
 	}
@@ -368,10 +375,10 @@ static struct ChatCommand HoldFireCommand = {
 	"HoldFire", HoldFire_Execute,
 	COMMAND_FLAG_UNSPLIT_ARGS,
 	{
-		"&a/client holdfire [ms|off]",
-		"&eWhile break is held, the server gets a click every &ams&e (default 100) instead of 4 a second, so",
-		"&eautomatic guns of servers work, also on phones. Block breaking is still limited. Holding a",
-		"&eautomatic &amodelgun&e (9mmar, hgun) always clicks at the gun's own rate.",
+		"&a/client holdfire [ms|off|once|repeat]",
+		"&eWhile break is held, the server gets a click every &ams&e (default 100, 0 = every frame) instead of 4",
+		"&ea second, so automatic guns of servers work, also on phones. &aonce&e is for semi automatic guns: holding",
+		"&esends no repeated clicks at all. Block breaking is still limited. Automatic &amodelguns&e use their own rate.",
 	}
 };
 

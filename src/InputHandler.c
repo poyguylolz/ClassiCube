@@ -458,6 +458,7 @@ static void InputHandler_PickBlock(void) {
 
 #ifdef CC_BUILD_TOUCH
 static cc_bool AnyBlockTouches(void);
+static cc_bool AnyBlockTouchesHeld(void);
 #endif
 /* Set via /client triggerbot in Commands.c. 0 = off, 1 = break (mouse1), */
 /* 2 = place (mouse2). blocksOnly: fire on any block instead of only when  */
@@ -492,7 +493,7 @@ static cc_bool HoldClick_Toggle(int button) {
 cc_bool InputHandler_BreakHeld(void) {
 	cc_bool left = input_buttonsDown[MOUSE_LEFT];
 #ifdef CC_BUILD_TOUCH
-	if (Input_TouchMode) left = (Input_HoldMode == INPUT_MODE_DELETE) && AnyBlockTouches();
+	if (Input_TouchMode) left = (Input_HoldMode == INPUT_MODE_DELETE) && AnyBlockTouchesHeld();
 #endif
 	return (left || hold_left) && !Gui.InputGrab;
 }
@@ -540,22 +541,33 @@ static cc_bool SilentClick(int button, cc_bool keepHeld) {
 /*  is held, extra clicks are sent as often as the gun needs. They're clicks for the server and the gun only, so what the */
 /*  held button breaks is still limited to 4 a second. */
 float holdfire_delay = 0.1f;
+cc_bool holdfire_once;
 static float holdFireAcc;
+static cc_bool holdWasHeld;
 
 static void HoldFire_Tick(float delta) {
-	float delay = WeaponFx_AutoDelay(); /* an automatic gun held in the hand fires at its own rate */
-	cc_bool gun = delay > 0.0f;
-	if (!gun) delay = Server.SupportsPlayerClick ? holdfire_delay : 0.0f;
-	if (aimbot_enabled && aimbot_silent == 1) delay = 0.0f; /* that has its own timer */
+	float delay = WeaponFx_AutoDelay(); /* an automatic gun held in the hand fires at its own rate, -1 if it isn't one */
+	cc_bool gun = delay >= 0.0f, held = InputHandler_BreakHeld();
+	cc_bool packets = Server.SupportsPlayerClick && !holdfire_once;
 
-	if (delay <= 0.0f || !InputHandler_BreakHeld()) { holdFireAcc = 0.0f; return; }
+	/* Let go: the server is told. (A finger lifting off a touch screen doesn't do that by itself, and the server may be */
+	/*  waiting for it: a mouse button that's let go has already been released, so then this does nothing) */
+	if (holdWasHeld && !held && Server.SupportsPlayerClick && (holdfire_delay >= 0.0f || holdfire_once) && input_buttonsDown[MOUSE_LEFT]) {
+		MouseStateRelease(MOUSE_LEFT);
+	}
+	holdWasHeld = held;
+
+	if (!gun) delay = packets ? holdfire_delay : -1.0f;
+	if (aimbot_enabled && aimbot_silent == 1) delay = -1.0f; /* that has its own timer */
+
+	if (delay < 0.0f || !held) { holdFireAcc = 0.0f; return; }
 	holdFireAcc += delta;
 	if (holdFireAcc < delay) return;
 
 	holdFireAcc -= delay;
 	if (holdFireAcc > delay) holdFireAcc = 0.0f; /* a slow frame doesn't make it fire a burst */
 
-	if (Server.SupportsPlayerClick) { /* the same packet that holding break sends, only more often */
+	if (packets) { /* the same packet that holding break sends, only more often (with no delay, one every frame) */
 		input_pickingId = -1;
 		MouseStateUpdate(MOUSE_LEFT, true);
 	}
@@ -628,7 +640,8 @@ void InputHandler_Tick(float delta) {
 
 	if (Server.SupportsPlayerClick) {
 		input_pickingId = -1;
-		if (left)   MouseStateUpdate(MOUSE_LEFT,   true);
+		/* (with semi automatic guns, holding break doesn't click again after the click that pressing it made) */
+		if (left && (!holdfire_once || !input_buttonsDown[MOUSE_LEFT])) MouseStateUpdate(MOUSE_LEFT, true);
 		if (right)  MouseStateUpdate(MOUSE_RIGHT,  true);
 		if (middle) MouseStateUpdate(MOUSE_MIDDLE, true);
 		/* quick press + release for triggered clicks */
@@ -657,6 +670,19 @@ static cc_bool AnyBlockTouches(void) {
 
 		/* Touch might be an 'all' type - remove 'gui' type */
 		touches[i].type &= TOUCH_TYPE_BLOCKS | TOUCH_TYPE_CAMERA;
+		return true;
+	}
+	return false;
+}
+
+/* A finger that has been held on the world for a moment without moving: that's what tells breaking something from looking */
+/*  around. A touch starts out as both until it moves, and only moving is what makes it just looking, so it takes a moment to */
+/*  know. (The loop that breaks blocks only checks 4 times a second, which is what gives it that moment) */
+static cc_bool AnyBlockTouchesHeld(void) {
+	int i;
+	for (i = 0; i < Pointers_Count; i++) {
+		if (!(touches[i].type & TOUCH_TYPE_BLOCKS)) continue;
+		if (Game.Time < touches[i].start + 0.25) continue;
 		return true;
 	}
 	return false;

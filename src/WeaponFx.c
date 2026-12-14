@@ -1969,11 +1969,8 @@ static void Wfx_EgonTick(float dt) {
 
 float WeaponFx_AutoDelay(void) {
 	struct Entity* p = &Entities.CurPlayer->Base;
-	float delay;
-	if (!WeaponFx_Enabled || p->FileGun <= 0 || p->FileGun > MESH_NUM_GUNS || !wfx_auto[p->FileGun - 1]) return 0.0f;
-
-	delay = wfx_guns[p->FileGun - 1].refire;
-	return delay < 0.02f ? 0.02f : delay;
+	if (!WeaponFx_Enabled || p->FileGun <= 0 || p->FileGun > MESH_NUM_GUNS || !wfx_auto[p->FileGun - 1]) return -1.0f;
+	return wfx_guns[p->FileGun - 1].refire;
 }
 
 /*########################################################################################################################*
