@@ -6,7 +6,7 @@ Copyright 2014-2025 ClassiCube | Licensed under BSD-3
 */
 
 #define GAME_MAX_CMDARGS 5
-#define GAME_APP_VER "alpha 0.60 dev"
+#define GAME_APP_VER "alpha 0.75 dev"
 
 #if defined CC_BUILD_WEB
 #define GAME_APP_ALT   "PiCube alpha 0.60 dev web mobile"
