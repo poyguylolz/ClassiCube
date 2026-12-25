@@ -258,6 +258,8 @@
     <ClCompile Include="..\..\src\Gui.c" />
     <ClCompile Include="..\..\src\HeldBlockRenderer.c" />
     <ClCompile Include="..\..\src\WeaponFx.c" />
+    <ClCompile Include="..\..\src\NetSound.c" />
+    <ClCompile Include="..\..\src\SoundDecode.c" />
     <ClCompile Include="..\..\src\WeaponAssets.c" />
     <ClCompile Include="..\..\src\Http_Worker.c" />
     <ClCompile Include="..\..\src\Input.c" />
