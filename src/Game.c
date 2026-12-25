@@ -31,6 +31,7 @@
 #include "EnvRenderer.h"
 #include "HeldBlockRenderer.h"
 #include "WeaponFx.h"
+#include "NetSound.h"
 #include "SelOutlineRenderer.h"
 #include "Menus.h"
 #include "Audio.h"
@@ -437,6 +438,7 @@ static void Game_Load(void) {
 	Game_AddComponent(&HeldBlockRenderer_Component);
 	/* Gfx_SetDepthWrite(true) */
 	Game_AddComponent(&SelOutlineRenderer_Component);
+	Game_AddComponent(&NetSound_Component); /* (before the audio, so its sounds are stopped before the audio is) */
 	Game_AddComponent(&Audio_Component);
 	Game_AddComponent(&WeaponFx_Component);
 	Game_AddComponent(&AxisLinesRenderer_Component);
@@ -933,6 +935,7 @@ static CC_INLINE void KeepUncappedFPS(void) { }
 
 static CC_INLINE void Game_DrawFrame(float delta, float t) {
 	int i;
+	NetSound_Tick(delta); /* sounds play on whether the world is shown or not */
 
 	if (!Gui_GetBlocksWorld()) {
 		Camera.Active->GetPickedBlock(&Game_SelectedPos); /* TODO: only pick when necessary */

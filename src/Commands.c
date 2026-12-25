@@ -26,6 +26,7 @@
 #include "FakePlayer.h"
 #include "ModelFiles.h"
 #include "WeaponFx.h"
+#include "NetSound.h"
 #include "Model.h"
 
 #define COMMANDS_PREFIX "/client"
@@ -379,6 +380,47 @@ static struct ChatCommand HoldFireCommand = {
 		"&eWhile break is held, the server gets a click every &ams&e (default 100, 0 = every frame) instead of 4",
 		"&ea second, so automatic guns of servers work, also on phones. &aonce&e is for semi automatic guns: holding",
 		"&esends no repeated clicks at all. Block breaking is still limited. Automatic &amodelguns&e use their own rate.",
+	}
+};
+
+static struct ChatCommand SoundCommand = {
+	"Sound", NetSound_CmdSound,
+	0,
+	{
+		"&a/client sound <file or url> [volume] [pitch]&e or &a/client sound stop",
+		"&ePlays a .wav or .ogg of the audio folder (the .wav/.ogg can be left off), or downloads a url.",
+		"&evolume is 0 to 100, pitch 50 to 200 (100 = normal)",
+	}
+};
+
+static struct ChatCommand Sound3DCommand = {
+	"Sound3D", NetSound_CmdSound3D,
+	0,
+	{
+		"&a/client sound3d <file or url> <x> <y> <z> [precise] [radius]",
+		"&ePlays a sound at a place: it gets quieter further away, and comes from that side.",
+		"&ex y z are blocks (~ is where you are, ~5 is 5 more). &aprecise&e: they're in 1/32 of a block,",
+		"&elike MCGalaxy. It can't be heard further than radius blocks (32)",
+	}
+};
+
+static struct ChatCommand InternetSoundCommand = {
+	"InternetSound", NetSound_CmdInternetSound,
+	0,
+	{
+		"&a/client internetsound <ip:port/file>&e or &a... stop",
+		"&ePlays a .wav or .ogg that is read from a http server as it plays (127.0.0.1:8000/a.wav)",
+		"&a/client internetsound raw <ip:port> <pcm16|pcm8|ulaw|alaw> <rate> <1|2>",
+		"&ePlays samples that come over a plain connection, like a live voice",
+	}
+};
+
+static struct ChatCommand NetSoundCommand = {
+	"NetSound", NetSound_CmdNetSound,
+	0,
+	{
+		"&a/client netsound [on|off]",
+		"&eTurns the sounds that servers play on or off, and shows what's playing",
 	}
 };
 
@@ -1862,6 +1904,10 @@ static void OnInit(void) {
 	Commands_Register(&ModelGunCommand);
 	Commands_Register(&GunFxCommand);
 	Commands_Register(&HoldFireCommand);
+	Commands_Register(&SoundCommand);
+	Commands_Register(&Sound3DCommand);
+	Commands_Register(&InternetSoundCommand);
+	Commands_Register(&NetSoundCommand);
 	Commands_Register(&SkinCommand);
 	Commands_Register(&TeleportCommand);
 	Commands_Register(&ClearDeniedCommand);

@@ -118,6 +118,8 @@ struct AudioContext music_ctx;
 #define POOL_MAX_CONTEXTS 8
 #endif
 static struct AudioContext context_pool[POOL_MAX_CONTEXTS];
+static struct AudioContext voice_pool[AUDIO_MAX_VOICES];
+struct AudioContext* AudioVoice_Get(int i) { return (i >= 0 && i < AUDIO_MAX_VOICES) ? &voice_pool[i] : NULL; }
 
 #ifndef CC_BUILD_NOSOUNDS
 cc_result AudioPool_Play(struct AudioData* data) {

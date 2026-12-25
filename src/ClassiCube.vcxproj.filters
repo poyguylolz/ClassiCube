@@ -240,6 +240,12 @@
     <ClInclude Include="HeldBlockRenderer.h">
       <Filter>Header Files\Rendering</Filter>
     </ClInclude>
+    <ClInclude Include="NetSound.h">
+      <Filter>Header Files\Audio</Filter>
+    </ClInclude>
+    <ClInclude Include="SoundDecode.h">
+      <Filter>Header Files\Audio</Filter>
+    </ClInclude>
     <ClInclude Include="WeaponFx.h">
       <Filter>Header Files\Rendering</Filter>
     </ClInclude>
@@ -478,6 +484,12 @@
     </ClCompile>
     <ClCompile Include="HeldBlockRenderer.c">
       <Filter>Source Files\Rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="NetSound.c">
+      <Filter>Source Files\Audio</Filter>
+    </ClCompile>
+    <ClCompile Include="SoundDecode.c">
+      <Filter>Source Files\Audio</Filter>
     </ClCompile>
     <ClCompile Include="WeaponFx.c">
       <Filter>Source Files\Rendering</Filter>

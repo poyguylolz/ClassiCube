@@ -80,6 +80,11 @@ void Audio_Warn(cc_result res, const char* action);
 cc_result AudioPool_Play(struct AudioData* data);
 void AudioPool_Close(void);
 
+/* A few more audio contexts, for sounds that play for a long time or are streamed (see NetSound.c). Use them with the */
+/*  StreamContext functions. i is 0 to AUDIO_MAX_VOICES - 1 */
+#define AUDIO_MAX_VOICES 8
+struct AudioContext* AudioVoice_Get(int i);
+
 
 /*########################################################################################################################*
 *------------------------------------------------------Stream context-----------------------------------------------------*

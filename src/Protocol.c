@@ -35,6 +35,7 @@
 #include "Options.h"
 #include "Screens.h"
 #include "Audio.h"
+#include "NetSound.h"
 
 struct _ProtocolData Protocol;
 
@@ -98,6 +99,7 @@ static struct CpeExt
 	notifyAction_Ext    = { "NotifyAction", 1 },
 	toggleBlockList_Ext = { "ToggleBlockList", 1 },
 	extTextures_Ext     = { "ExtendedTextures", 1 },
+	customSounds_Ext    = { "CustomSounds", 1 },
 	extBlocks_Ext       = { "ExtendedBlocks", 2 };
 
 static struct CpeExt* cpe_clientExtensions[] = {
@@ -107,7 +109,7 @@ static struct CpeExt* cpe_clientExtensions[] = {
 	&blockDefsExt_Ext, &bulkBlockUpdate_Ext, &textColors_Ext, &envMapAspect_Ext, &entityProperty_Ext, &extEntityPos_Ext,
 	&twoWayPing_Ext, &invOrder_Ext, &instantMOTD_Ext, &fastMap_Ext, &setHotbar_Ext, &setSpawnpoint_Ext, &velControl_Ext,
 	&customParticles_Ext, &pluginMessages_Ext, &extTeleport_Ext, &lightingMode_Ext, &cinematicGui_Ext, &notifyAction_Ext,
-	&toggleBlockList_Ext,
+	&toggleBlockList_Ext, &customSounds_Ext,
 #ifdef CUSTOM_MODELS
 	&customModels_Ext,
 #endif
@@ -1628,6 +1630,15 @@ static void CPE_ToggleBlockList(cc_uint8* data) {
 	}
 }
 
+/* Sounds that the server plays (see NetSound.h for the packets). They're ignored if the server didn't say it has the extension */
+static void CPE_PlaySound(cc_uint8* data)    { if (IsSupported(customSounds_Ext)) NetSound_OnPlay(data, false); }
+static void CPE_PlaySoundAt(cc_uint8* data)  { if (IsSupported(customSounds_Ext)) NetSound_OnPlay(data, true); }
+static void CPE_StopSound(cc_uint8* data)    { if (IsSupported(customSounds_Ext)) NetSound_OnStop(data); }
+static void CPE_StreamStart(cc_uint8* data)  { if (IsSupported(customSounds_Ext)) NetSound_OnStreamStart(data); }
+static void CPE_StreamData(cc_uint8* data)   { if (IsSupported(customSounds_Ext)) NetSound_OnStreamData(data); }
+static void CPE_StreamMove(cc_uint8* data)   { if (IsSupported(customSounds_Ext)) NetSound_OnStreamMove(data); }
+static void CPE_StreamStop(cc_uint8* data)   { if (IsSupported(customSounds_Ext)) NetSound_OnStreamStop(data); }
+
 static void CPE_Reset(void) {
 	cpe_serverExtensionsCount = 0; cpe_pingTicks = 0;
 	CPEExtensions_Reset();
@@ -1673,6 +1684,14 @@ static void CPE_Reset(void) {
 	Net_Set(OPCODE_LIGHTING_MODE, CPE_LightingMode, 3);
 	Net_Set(OPCODE_CINEMATIC_GUI, CPE_CinematicGui, 10);
 	Net_Set(OPCODE_TOGGLE_BLOCK_LIST, CPE_ToggleBlockList, 2);
+
+	Net_Set(NETSND_OP_PLAY,         CPE_PlaySound,   NETSND_SIZE_PLAY);
+	Net_Set(NETSND_OP_PLAY_AT,      CPE_PlaySoundAt, NETSND_SIZE_PLAY_AT);
+	Net_Set(NETSND_OP_STOP,         CPE_StopSound,   NETSND_SIZE_STOP);
+	Net_Set(NETSND_OP_STREAM_START, CPE_StreamStart, NETSND_SIZE_STREAM_START);
+	Net_Set(NETSND_OP_STREAM_DATA,  CPE_StreamData,  NETSND_SIZE_STREAM_DATA);
+	Net_Set(NETSND_OP_STREAM_MOVE,  CPE_StreamMove,  NETSND_SIZE_STREAM_MOVE);
+	Net_Set(NETSND_OP_STREAM_STOP,  CPE_StreamStop,  NETSND_SIZE_STREAM_STOP);
 }
 
 static cc_uint8* CPE_Tick(cc_uint8* data) {
