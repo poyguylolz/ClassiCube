@@ -14,6 +14,9 @@ extern struct IGameComponent MapRenderer_Component;
 
 /* Max used 1D atlases. (i.e. Atlas1D_Index(maxTextureLoc) + 1) */
 extern int MapRenderer_1DUsedCount;
+/* Whether chunks that are completely hidden behind solid terrain are skipped */
+extern cc_bool MapRenderer_CaveCulling;
+#define MAPRENDERER_ALL_FACES ((1 << FACE_COUNT) - 1)
 
 /* Buffer for all chunk parts. There are (MapRenderer_ChunksCount * Atlas1D_Count) parts in the buffer,
 with parts for 'normal' buffer being in lower half. */
@@ -50,7 +53,10 @@ struct ChunkInfo {
 	cc_uint8 drawZMax : 1;
 	cc_uint8 drawYMin : 1;
 	cc_uint8 drawYMax : 1;
+	cc_uint8 occluded : 1; /* Whether cave culling proved this chunk cannot be seen */
 	cc_uint8 : 0;          /* pad to next byte */
+	/* faceLinks[f] = set of chunk faces that can be reached from face f without crossing an opaque block */
+	cc_uint8 faceLinks[FACE_COUNT];
 #ifdef OCCLUSION
 	public cc_bool Visited = false, Occluded = false;
 	public byte OcclusionFlags, OccludedFlags, DistanceFlags;
@@ -64,6 +70,8 @@ struct ChunkInfo {
 
 /* Renders the meshes of non-translucent blocks in visible chunks. */
 void MapRenderer_RenderNormal(float delta);
+/* Renders weather when the camera is inside translucent blocks (must be before translucent pass) */
+void MapRenderer_RenderUnderwaterWeather(float delta);
 /* Renders the meshes of translucent blocks in visible chunks. */
 void MapRenderer_RenderTranslucent(float delta);
 /* Potentially updates sort order of rendered chunks. */

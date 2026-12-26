@@ -176,20 +176,18 @@ static void Rain_Render(float t) {
 	Gfx_DrawVb_IndexedTris(rain_count * 4);
 }
 
-static void Rain_RemoveAt(int i) {
-	for (; i < rain_count - 1; i++) {
-		rain_Particles[i] = rain_Particles[i + 1];
-	}
-	rain_count--;
-}
+/* Slot to overwrite next when the pool is full */
+static int rain_oldest;
 
 static void Rain_Tick(float delta) {
-	int i;
+	int i, j = 0;
+	/* compact surviving particles in one pass, instead of shifting the whole array once per dead particle */
 	for (i = 0; i < rain_count; i++) {
-		if (RainParticle_Tick(&rain_Particles[i], delta)) {
-			Rain_RemoveAt(i); i--;
-		}
+		if (RainParticle_Tick(&rain_Particles[i], delta)) continue;
+		if (i != j) rain_Particles[j] = rain_Particles[i];
+		j++;
 	}
+	rain_count = j;
 }
 
 void Particles_RainSnowEffect(float x, float y, float z) {
@@ -197,8 +195,12 @@ void Particles_RainSnowEffect(float x, float y, float z) {
 	int i, type;
 
 	for (i = 0; i < 2; i++) {
-		if (rain_count == PARTICLES_MAX) Rain_RemoveAt(0);
-		p = &rain_Particles[rain_count++];
+		if (rain_count < PARTICLES_MAX) {
+			p = &rain_Particles[rain_count++];
+		} else {
+			p = &rain_Particles[rain_oldest];
+			rain_oldest = (rain_oldest + 1) % PARTICLES_MAX;
+		}
 
 		p->velocity.x = Random_Float(&rnd) * 0.8f - 0.4f; /* [-0.4, 0.4] */
 		p->velocity.z = Random_Float(&rnd) * 0.8f - 0.4f;

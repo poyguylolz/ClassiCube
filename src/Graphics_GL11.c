@@ -272,6 +272,11 @@ static void SetAlphaTest(cc_bool enabled) {
 	if (enabled) { glEnable(GL_ALPHA_TEST); } else { glDisable(GL_ALPHA_TEST); }
 }
 
+void Gfx_SetAlphaTestNonZero(cc_bool enabled) {
+	glAlphaFunc(GL_GREATER, enabled ? 0.0f : 0.5f);
+	SetAlphaTest(enabled || gfx_alphaTest);
+}
+
 void Gfx_DepthOnlyRendering(cc_bool depthOnly) {
 	cc_bool enabled = !depthOnly;
 	SetColorWrite(enabled & gfx_colorMask[0], enabled & gfx_colorMask[1], 

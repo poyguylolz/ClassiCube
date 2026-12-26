@@ -508,11 +508,16 @@ static void Render3DFrame(float delta, float t) {
 	EntityNames_Render();
 
 	Particles_Render(t);
-	EnvRenderer_RenderSky();
-	EnvRenderer_RenderClouds();
 
 	MapRenderer_Update(delta);
 	MapRenderer_RenderNormal(delta);
+	/* Sky and clouds are drawn after terrain, so the GPU skips every pixel that terrain already covers */
+	EnvRenderer_RenderSky();
+	EnvRenderer_RenderClouds();
+
+	Gfx_SetAlphaTest(true);
+	MapRenderer_RenderUnderwaterWeather(delta);
+	Gfx_SetAlphaTest(false);
 	EnvRenderer_RenderMapSides();
 
 	EntityShadows_Render();

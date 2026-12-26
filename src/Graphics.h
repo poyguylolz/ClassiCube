@@ -250,6 +250,8 @@ USAGE NOTES:
 CC_API void Gfx_SetFaceCulling(cc_bool enabled);
 /* Sets whether pixels with an alpha of less than 128 are discarded */
 CC_API void Gfx_SetAlphaTest(cc_bool enabled);
+/* Only discards fully transparent pixels while enabled. Only implemented by the D3D9 and OpenGL 1.x backends */
+void Gfx_SetAlphaTestNonZero(cc_bool enabled);
 /* Sets whether existing and new pixels are blended together */
 CC_API void Gfx_SetAlphaBlending(cc_bool enabled);
 /* Sets whether blending between the alpha components of texture and vertex colour is performed */

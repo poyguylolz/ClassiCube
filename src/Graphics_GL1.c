@@ -354,6 +354,11 @@ static void SetAlphaTest(cc_bool enabled) {
 	if (enabled) { _glEnable(GL_ALPHA_TEST); } else { _glDisable(GL_ALPHA_TEST); }
 }
 
+void Gfx_SetAlphaTestNonZero(cc_bool enabled) {
+	_glAlphaFunc(GL_GREATER, enabled ? 0.0f : 0.5f);
+	SetAlphaTest(enabled || gfx_alphaTest);
+}
+
 void Gfx_DepthOnlyRendering(cc_bool depthOnly) {
 	cc_bool enabled = !depthOnly;
 #ifdef CC_BUILD_SYMBIAN

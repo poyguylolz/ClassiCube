@@ -41,6 +41,8 @@ extern cc_bool EnvRenderer_Legacy;
 /* Whether minimal environmental effects are rendered. */
 /* Minimal mode disables skybox, clouds and fog. */
 extern cc_bool EnvRenderer_Minimal;
+/* Draws rain/snow in a smaller radius around the camera (much less overdraw) */
+extern cc_bool EnvRenderer_FastWeather;
 /* Sets whether Legacy and Minimal modes are used based on given flags. */
 void EnvRenderer_SetMode(int flags);
 /* Calculates mode flags for the given mode. */

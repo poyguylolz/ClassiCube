@@ -364,6 +364,45 @@ static void OutputChunkPartsMeta(int x, int y, int z, struct ChunkInfo* info) {
 	}
 }
 
+/* Flood fills the non-opaque cells of the chunk, to work out which pairs of chunk faces can see each other */
+/* (cells outside the world are air in Builder_Chunk, so they are correctly treated as see-through) */
+static void Builder_CalcFaceLinks(cc_uint8* links) {
+	static cc_uint8  visited[CHUNK_SIZE_3];
+	static cc_uint16 stack[CHUNK_SIZE_3];
+	int i, j, x, y, z, f, count, faces;
+
+	for (f = 0; f < FACE_COUNT; f++) links[f] = 0;
+	for (i = 0; i < CHUNK_SIZE_3; i++) {
+		x = i & CHUNK_MASK; z = (i >> 4) & CHUNK_MASK; y = i >> 8;
+		visited[i] = Blocks.FullOpaque[Builder_Chunk[Builder_PackChunk(x, y, z)]];
+	}
+
+	for (i = 0; i < CHUNK_SIZE_3; i++) {
+		if (visited[i]) continue;
+		x = i & CHUNK_MASK; z = (i >> 4) & CHUNK_MASK; y = i >> 8;
+		/* only regions that touch the outside of the chunk matter */
+		if (x != 0 && x != CHUNK_MAX && y != 0 && y != CHUNK_MAX && z != 0 && z != CHUNK_MAX) continue;
+
+		visited[i] = true; stack[0] = i; count = 1; faces = 0;
+#define Visit(n) if (!visited[n]) { visited[n] = true; stack[count++] = (n); }
+		while (count) {
+			j = stack[--count];
+			x = j & CHUNK_MASK; z = (j >> 4) & CHUNK_MASK; y = j >> 8;
+
+			if (x == 0)         { faces |= FACE_BIT_XMIN; } else { Visit(j - 1); }
+			if (x == CHUNK_MAX) { faces |= FACE_BIT_XMAX; } else { Visit(j + 1); }
+			if (z == 0)         { faces |= FACE_BIT_ZMIN; } else { Visit(j - 16); }
+			if (z == CHUNK_MAX) { faces |= FACE_BIT_ZMAX; } else { Visit(j + 16); }
+			if (y == 0)         { faces |= FACE_BIT_YMIN; } else { Visit(j - 256); }
+			if (y == CHUNK_MAX) { faces |= FACE_BIT_YMAX; } else { Visit(j + 256); }
+		}
+#undef Visit
+		for (f = 0; f < FACE_COUNT; f++) {
+			if (faces & (1 << f)) links[f] |= faces;
+		}
+	}
+}
+
 cc_bool Builder_MakeChunk(struct ChunkInfo* info) {
 #if CC_BUILD_MAXSTACK <= (32 * 1024)
 	void* mem        = TempMem_Alloc((EXTCHUNK_SIZE_3 * sizeof(BlockID)) + (CHUNK_SIZE_3 * FACE_COUNT));
@@ -407,7 +446,12 @@ cc_bool Builder_MakeChunk(struct ChunkInfo* info) {
 	}
 
 	info->allAir = allAir;
-	if (allAir || allSolid) return true;
+	if (allAir || allSolid) {
+		int f;
+		for (f = 0; f < FACE_COUNT; f++) info->faceLinks[f] = allSolid ? 0 : MAPRENDERER_ALL_FACES;
+		return true;
+	}
+	Builder_CalcFaceLinks(info->faceLinks);
 	Lighting.LightHint(x1 - 1, y1 - 1, z1 - 1);
 
 	Mem_Set(counts, 1, CHUNK_SIZE_3 * FACE_COUNT);

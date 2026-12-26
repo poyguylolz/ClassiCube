@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "MapRenderer.h"
 #include "Chat.h"
 #include "String_.h"
 #include "Event.h"
@@ -1628,6 +1629,47 @@ static struct ChatCommand PortalViewCommand = {
 };
 
 /*########################################################################################################################*
+*-------------------------------------------------------Performance-------------------------------------------------------*
+*#########################################################################################################################*/
+static void Culling_Execute(const cc_string* args, int argsCount) {
+	MapRenderer_CaveCulling = !MapRenderer_CaveCulling;
+	Options_SetBool("gfx-caveculling", MapRenderer_CaveCulling);
+
+	Chat_AddRaw(MapRenderer_CaveCulling
+		? "&aCave culling &2enabled&a."
+		: "&aCave culling &cdisabled&a.");
+}
+
+static struct ChatCommand CullingCommand = {
+	"Culling", Culling_Execute,
+	0,
+	{
+		"&a/client culling",
+		"&eToggles skipping of chunks hidden behind solid terrain.",
+		"&eOn by default. Turn it off to compare FPS.",
+	}
+};
+
+static void FastWeather_Execute(const cc_string* args, int argsCount) {
+	EnvRenderer_FastWeather = !EnvRenderer_FastWeather;
+	Options_SetBool("gfx-fastweather", EnvRenderer_FastWeather);
+
+	Chat_AddRaw(EnvRenderer_FastWeather
+		? "&aFast weather &2enabled&a."
+		: "&aFast weather &cdisabled&a.");
+}
+
+static struct ChatCommand FastWeatherCommand = {
+	"FastWeather", FastWeather_Execute,
+	0,
+	{
+		"&a/client fastweather",
+		"&eDraws rain and snow in a smaller area around you.",
+		"&eMuch cheaper, but looks a bit less dense in the distance.",
+	}
+};
+
+/*########################################################################################################################*
 *----------------------------------------------------ViewmodelFovCommand--------------------------------------------------*
 *#########################################################################################################################*/
 #define VIEWMODEL_FOV_DEFAULT 70.0f
@@ -1932,6 +1974,8 @@ static void OnInit(void) {
 	Commands_Register(&AirstrafeSpeedoCommand);
 	Commands_Register(&PortalCommand);
 	Commands_Register(&PortalViewCommand);
+	Commands_Register(&CullingCommand);
+	Commands_Register(&FastWeatherCommand);
 	Commands_Register(&ViewmodelFovCommand);
 	Commands_Register(&AimbotCommand);
 	Commands_Register(&TriggerbotCommand);

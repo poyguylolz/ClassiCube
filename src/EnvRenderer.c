@@ -21,6 +21,7 @@
 #include "Entity.h"
 
 cc_bool EnvRenderer_Legacy, EnvRenderer_Minimal;
+cc_bool EnvRenderer_FastWeather;
 
 static CC_INLINE int EnvRenderer_AxisSize(void) {
 	if (Gfx.Limitations & GFX_LIMIT_MAX_VERTEX_SIZE) return 8;
@@ -380,6 +381,7 @@ static float weather_accumulator;
 static IVec3 lastPos;
 
 #define WEATHER_EXTENT 4
+#define WEATHER_FAST_EXTENT 2
 #define WEATHER_VERTS  8 /* 2 quads per tile */
 #define WEATHER_RANGE  (WEATHER_EXTENT * 2 + 1)
 
@@ -464,19 +466,27 @@ static float CalcRainAlphaAt(float x) {
 	return 178 + falloff * Env.WeatherFade;
 }
 
-struct RainCoord { int dx, dz; float y; };
+struct RainCoord { int dx, dz; float y; cc_uint8 alpha; };
+
+/* Rain and snow textures are mostly empty. Where the GPU API allows it, throw those pixels away instead of */
+/*  blending them (they are fully invisible, so the result is identical) */
+#if CC_GFX_BACKEND == CC_GFX_BACKEND_D3D9 || CC_GFX_BACKEND == CC_GFX_BACKEND_GL1 || CC_GFX_BACKEND == CC_GFX_BACKEND_GL11
+	#define Weather_SkipEmptyPixels(enabled) Gfx_SetAlphaTestNonZero(enabled)
+#else
+	#define Weather_SkipEmptyPixels(enabled)
+#endif
 static RNGState snowDirRng;
 
 void EnvRenderer_RenderWeather(float delta) {
 	struct RainCoord coords[WEATHER_RANGE * WEATHER_RANGE];
-	int i, weather, numCoords = 0;
+	int i, weather, extent, distScale, numCoords = 0;
 	struct VertexTextured* v;
 	cc_bool moved, particles;
 	float speed, vOffsetBase, vOffset;
 	IVec3 pos;
 
 	PackedCol color;
-	int dist, dx, dz, x, z;
+	int dx, dz, x, z;
 	float alpha, y, height;
 	float uOffset1, uOffset2, uSpeed;
 	float worldV, v1, v2, vPlane1Offset;
@@ -501,13 +511,22 @@ void EnvRenderer_RenderWeather(float delta) {
 	weather_accumulator += delta;
 	particles = weather == WEATHER_RAINY && (weather_accumulator >= 0.25f || moved);
 
-	for (dx = -WEATHER_EXTENT; dx <= WEATHER_EXTENT; dx++) {
-		for (dz = -WEATHER_EXTENT; dz <= WEATHER_EXTENT; dz++) {
+	extent    = EnvRenderer_FastWeather ? WEATHER_FAST_EXTENT : WEATHER_EXTENT;
+	/* in fast mode, squeeze the same fade out into the smaller radius, so there is no hard edge */
+	distScale = EnvRenderer_FastWeather ? 4 : 1;
+
+	for (dx = -extent; dx <= extent; dx++) {
+		for (dz = -extent; dz <= extent; dz++) {
 			x = pos.x + dx; z = pos.z + dz;
 
 			y = GetRainHeight(x, z);
 			if (pos.y <= y) continue;
 			if (particles) Particles_RainSnowEffect((float)x, y, (float)z);
+
+			alpha = CalcRainAlphaAt((float)((dx * dx + dz * dz) * distScale));
+			Math_Clamp(alpha, 0.0f, 255.0f);
+			if (alpha < 1.0f) continue; /* would be invisible anyway */
+			coords[numCoords].alpha = (cc_uint8)alpha;
 
 			coords[numCoords].dx = dx;
 			coords[numCoords].y  = y;
@@ -523,6 +542,7 @@ void EnvRenderer_RenderWeather(float delta) {
 	Gfx_SetAlphaTest(false);
 	Gfx_SetDepthWrite(false);
 	Gfx_SetAlphaArgBlend(true);
+	Weather_SkipEmptyPixels(true);
 
 	Gfx_SetVertexFormat(VERTEX_FORMAT_TEXTURED);
 	v = (struct VertexTextured*)Gfx_LockDynamicVb(weather_vb, 
@@ -542,10 +562,7 @@ void EnvRenderer_RenderWeather(float delta) {
 
 		height = pos.y - y;
 
-		dist  = dx * dx + dz * dz;
-		alpha = CalcRainAlphaAt((float)dist);
-		Math_Clamp(alpha, 0.0f, 255.0f);
-		color = (color & PACKEDCOL_RGB_MASK) | PackedCol_A_Bits(alpha);
+		color = (color & PACKEDCOL_RGB_MASK) | PackedCol_A_Bits(coords[i].alpha);
 
 		x = dx + pos.x;
 		z = dz + pos.z;
@@ -586,6 +603,7 @@ void EnvRenderer_RenderWeather(float delta) {
 	Gfx_UnlockDynamicVb(weather_vb);
 	Gfx_DrawVb_IndexedTris(numCoords * WEATHER_VERTS);
 
+	Weather_SkipEmptyPixels(false);
 	Gfx_SetAlphaArgBlend(false);
 	Gfx_SetDepthWrite(true);
 	Gfx_SetAlphaTest(false);
@@ -974,6 +992,7 @@ static void OnInit(void) {
 	TextureEntry_Register(&skybox_entry);
 	TextureEntry_Register(&snow_entry);
 	TextureEntry_Register(&rain_entry);
+	EnvRenderer_FastWeather = Options_GetBool("gfx-fastweather", false);
 
 	Event_Register_(&TextureEvents.PackChanged,  NULL, OnTexturePackChanged);
 	Event_Register_(&TextureEvents.AtlasChanged, NULL, OnTerrainAtlasChanged);

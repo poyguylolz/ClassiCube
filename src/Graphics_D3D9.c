@@ -472,6 +472,12 @@ static void SetAlphaTest(cc_bool enabled) {
 	IDirect3DDevice9_SetRenderState(device, D3DRS_ALPHATESTENABLE, enabled);
 }
 
+void Gfx_SetAlphaTestNonZero(cc_bool enabled) {
+	if (Gfx.LostContext) return;
+	IDirect3DDevice9_SetRenderState(device, D3DRS_ALPHAREF,        enabled ? 0 : 127);
+	IDirect3DDevice9_SetRenderState(device, D3DRS_ALPHATESTENABLE, enabled || gfx_alphaTest);
+}
+
 static void SetAlphaBlend(cc_bool enabled) {
 	if (Gfx.LostContext) return;
 	IDirect3DDevice9_SetRenderState(device, D3DRS_ALPHABLENDENABLE, enabled);
