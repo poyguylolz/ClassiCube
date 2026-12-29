@@ -403,6 +403,8 @@
     <ClInclude Include="Gui.h" />
     <ClInclude Include="HeldBlockRenderer.h" />
     <ClInclude Include="WeaponFx.h" />
+    <ClInclude Include="Jpeg.h" />
+    <ClInclude Include="WebScreens.h" />
     <ClInclude Include="NetSound.h" />
     <ClInclude Include="SoundDecode.h" />
     <ClInclude Include="WeaponAssets.h" />
@@ -608,6 +610,9 @@
     <ClCompile Include="Gui.c" />
     <ClCompile Include="HeldBlockRenderer.c" />
     <ClCompile Include="WeaponFx.c" />
+    <ClCompile Include="Jpeg.c" />
+    <ClCompile Include="WebScreens.c" />
+    <ClCompile Include="WebScreensLink.c" />
     <ClCompile Include="NetSound.c" />
     <ClCompile Include="SoundDecode.c" />
     <ClCompile Include="WeaponAssets.c" />

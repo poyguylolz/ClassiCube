@@ -1,4 +1,5 @@
 #include "Game.h"
+#include "WebScreens.h"
 #include "Block.h"
 #include "World.h"
 #include "Lighting.h"
@@ -444,6 +445,7 @@ static void Game_Load(void) {
 	Game_AddComponent(&AxisLinesRenderer_Component);
 	Game_AddComponent(&Formats_Component);
 	Game_AddComponent(&EntityRenderers_Component);
+	Game_AddComponent(&WebScreens_Component);
 
 	Plugins_LoadAll();
 	for (comp = comps_head; comp; comp = comp->next) {
@@ -519,6 +521,7 @@ static void Render3DFrame(float delta, float t) {
 	MapRenderer_RenderUnderwaterWeather(delta);
 	Gfx_SetAlphaTest(false);
 	EnvRenderer_RenderMapSides();
+	WebScreens_Render();
 
 	EntityShadows_Render();
 	if (Game_SelectedPos.valid && !Game_HideGui) {

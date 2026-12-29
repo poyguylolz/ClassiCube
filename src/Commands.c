@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "WebScreens.h"
 #include "MapRenderer.h"
 #include "Chat.h"
 #include "String_.h"
@@ -1629,6 +1630,23 @@ static struct ChatCommand PortalViewCommand = {
 };
 
 /*########################################################################################################################*
+*---------------------------------------------------------Screens---------------------------------------------------------*
+*#########################################################################################################################*/
+static void Cef_Execute(const cc_string* args, int argsCount) {
+	WebScreens_Command(args, argsCount);
+}
+
+static struct ChatCommand CefCommand = {
+	"Cef", Cef_Execute,
+	0,
+	{
+		"&a/client cef create <link>",
+		"&eShows a web page or picture on a screen in the world.",
+		"&e/client cef help lists the other commands.",
+	}
+};
+
+/*########################################################################################################################*
 *-------------------------------------------------------Performance-------------------------------------------------------*
 *#########################################################################################################################*/
 static void Culling_Execute(const cc_string* args, int argsCount) {
@@ -1975,6 +1993,7 @@ static void OnInit(void) {
 	Commands_Register(&PortalCommand);
 	Commands_Register(&PortalViewCommand);
 	Commands_Register(&CullingCommand);
+	Commands_Register(&CefCommand);
 	Commands_Register(&FastWeatherCommand);
 	Commands_Register(&ViewmodelFovCommand);
 	Commands_Register(&AimbotCommand);

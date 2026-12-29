@@ -1,0 +1,39 @@
+#ifndef CC_WEBSCREENS_H
+#define CC_WEBSCREENS_H
+#include "Core.h"
+#include "String_.h"
+/* In-world screens (a portable take on the ClassiCube CEF plugin)
+     WebScreens.c     - screens, commands, drawing, pictures. Works on every platform
+     WebScreensLink.c - optional network link to a computer running misc/cef_host/cef_host.py,
+                     whose web browser then draws the web pages for this device
+*/
+struct IGameComponent;
+extern struct IGameComponent WebScreens_Component;
+
+/* Draws all screens in the world */
+void WebScreens_Render(void);
+/* Runs a command typed by the local player (/client cef ...) */
+void WebScreens_Command(const cc_string* args, int argsCount);
+
+/* Messages of the link protocol. Each is: u8 type, u32 payload length, payload (little endian) */
+enum LinkMsg {
+	LINK_HELLO = 'H', LINK_CREATE = 'C', LINK_NAVIGATE = 'N', LINK_CLOSE = 'X', LINK_RESIZE = 'S',
+	LINK_CLICK = 'K', LINK_TEXT = 'T', LINK_ENTER = 'E', LINK_RELOAD = 'R', LINK_MEDIA = 'M',
+	LINK_ACK = 'A', LINK_REPAINT = 'Q',
+	/* from the computer */
+	LINK_OK = 'h', LINK_ERROR = 'e', LINK_FRAME = 'F', LINK_TITLE = 't', LINK_ENDED = 'd'
+};
+
+void Link_Connect(const cc_string* host, const cc_string* code);
+void Link_Disconnect(void);
+void Link_Tick(float delta);
+cc_bool Link_Ready(void);
+const char* Link_Status(void);
+void Link_Send(cc_uint8 type, const void* data, int len);
+void Link_SetLimits(int maxWidth, int maxHeight, int fps);
+
+/* Called by the link */
+void WebScreens_OnLinkReady(void);
+void WebScreens_OnLinkLost(void);
+void WebScreens_OnMessage(cc_uint8 type, const cc_uint8* data, int len);
+#endif
