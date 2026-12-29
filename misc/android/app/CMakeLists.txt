@@ -93,6 +93,13 @@ add_library(classicube SHARED
         ../../src/Physics.c
         ../../src/SelectionBox.c
         ../../src/EnvRenderer.c
+        ../../src/NetSound.c
+        ../../src/SoundDecode.c
+        ../../src/WeaponAssets.c
+        ../../src/WeaponFx.c
+        ../../src/Jpeg.c
+        ../../src/WebScreens.c
+        ../../src/WebScreensLink.c
         ../../src/Animations.c
         ../../src/LBackend.c
         ../../src/SystemFonts.c
