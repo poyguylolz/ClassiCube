@@ -80,6 +80,17 @@
 		9A89D58327F802F600FF3F80 /* EntityComponents.c in Sources */ = {isa = PBXBuildFile; fileRef = 9A89D4CC27F802F600FF3F80 /* EntityComponents.c */; };
 		9A89D58427F802F600FF3F80 /* Camera.c in Sources */ = {isa = PBXBuildFile; fileRef = 9A89D4CF27F802F600FF3F80 /* Camera.c */; };
 		9A89D58627F802F600FF3F80 /* Screens.c in Sources */ = {isa = PBXBuildFile; fileRef = 9A89D4D127F802F600FF3F80 /* Screens.c */; };
+		5B5756DE69042BA2963FD240 /* FakePlayer.c in Sources */ = {isa = PBXBuildFile; fileRef = D5E64D57A7038FACA6C9C16E /* FakePlayer.c */; };
+		0EE7D920BDD2E79D2A1B751C /* MeshModel.c in Sources */ = {isa = PBXBuildFile; fileRef = DB428ADB381B307E8B185F80 /* MeshModel.c */; };
+		F8C861117389D2297DBA4B65 /* ModelFiles.c in Sources */ = {isa = PBXBuildFile; fileRef = 478EFB6BD0B57CA7637FC2A3 /* ModelFiles.c */; };
+		AAE77B7848A1CB047C42BB81 /* NetSound.c in Sources */ = {isa = PBXBuildFile; fileRef = 98EF1651B85B34EA8BB77965 /* NetSound.c */; };
+		F6AD111AE6511A8DE00F1F70 /* SoundDecode.c in Sources */ = {isa = PBXBuildFile; fileRef = E1732BE693049ACD7E7DE7DD /* SoundDecode.c */; };
+		F223DD8210EF2C89613CDE69 /* StudioModel.c in Sources */ = {isa = PBXBuildFile; fileRef = C0EA2BBDE4F5C16A76CC28CC /* StudioModel.c */; };
+		A46F71E71F5EF34BB29D0EF4 /* WeaponAssets.c in Sources */ = {isa = PBXBuildFile; fileRef = 5F91BC4705EAAE3C64D67728 /* WeaponAssets.c */; };
+		BC7D58CABE053BF7EBB72EC8 /* WeaponFx.c in Sources */ = {isa = PBXBuildFile; fileRef = DC77DF1EC5B89FA2CF68CDDE /* WeaponFx.c */; };
+		77E3C65A4A3728678591D711 /* Jpeg.c in Sources */ = {isa = PBXBuildFile; fileRef = B8F91C48FBE26FB2C823C985 /* Jpeg.c */; };
+		88F4AC15660E7224A2DF8F1F /* WebScreens.c in Sources */ = {isa = PBXBuildFile; fileRef = 7103F4414CE3D7F98AA63799 /* WebScreens.c */; };
+		3C1419E90A346D913F7206C1 /* WebScreensLink.c in Sources */ = {isa = PBXBuildFile; fileRef = 0C772C1C7E9EDBC16573249F /* WebScreensLink.c */; };
 		9A89D58727F802F600FF3F80 /* SelectionBox.c in Sources */ = {isa = PBXBuildFile; fileRef = 9A89D4D227F802F600FF3F80 /* SelectionBox.c */; };
 		9A89D58927F802F600FF3F80 /* _cff.c in Sources */ = {isa = PBXBuildFile; fileRef = 9A89D4DA27F802F600FF3F80 /* _cff.c */; };
 		9A89D58A27F802F600FF3F80 /* BlockPhysics.c in Sources */ = {isa = PBXBuildFile; fileRef = 9A89D4DB27F802F600FF3F80 /* BlockPhysics.c */; };
@@ -290,6 +301,17 @@
 		9A89D4CC27F802F600FF3F80 /* EntityComponents.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = EntityComponents.c; sourceTree = "<group>"; };
 		9A89D4CF27F802F600FF3F80 /* Camera.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = Camera.c; sourceTree = "<group>"; };
 		9A89D4D127F802F600FF3F80 /* Screens.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = Screens.c; sourceTree = "<group>"; };
+		D5E64D57A7038FACA6C9C16E /* FakePlayer.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = FakePlayer.c; sourceTree = "<group>"; };
+		DB428ADB381B307E8B185F80 /* MeshModel.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = MeshModel.c; sourceTree = "<group>"; };
+		478EFB6BD0B57CA7637FC2A3 /* ModelFiles.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = ModelFiles.c; sourceTree = "<group>"; };
+		98EF1651B85B34EA8BB77965 /* NetSound.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = NetSound.c; sourceTree = "<group>"; };
+		E1732BE693049ACD7E7DE7DD /* SoundDecode.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = SoundDecode.c; sourceTree = "<group>"; };
+		C0EA2BBDE4F5C16A76CC28CC /* StudioModel.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = StudioModel.c; sourceTree = "<group>"; };
+		5F91BC4705EAAE3C64D67728 /* WeaponAssets.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = WeaponAssets.c; sourceTree = "<group>"; };
+		DC77DF1EC5B89FA2CF68CDDE /* WeaponFx.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = WeaponFx.c; sourceTree = "<group>"; };
+		B8F91C48FBE26FB2C823C985 /* Jpeg.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = Jpeg.c; sourceTree = "<group>"; };
+		7103F4414CE3D7F98AA63799 /* WebScreens.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = WebScreens.c; sourceTree = "<group>"; };
+		0C772C1C7E9EDBC16573249F /* WebScreensLink.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = WebScreensLink.c; sourceTree = "<group>"; };
 		9A89D4D227F802F600FF3F80 /* SelectionBox.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = SelectionBox.c; sourceTree = "<group>"; };
 		9A89D4DA27F802F600FF3F80 /* _cff.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = _cff.c; sourceTree = "<group>"; };
 		9A89D4DB27F802F600FF3F80 /* BlockPhysics.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = BlockPhysics.c; sourceTree = "<group>"; };
@@ -530,6 +552,17 @@
 				9A6C79662BFDDF0600676D27 /* Queue.c */,
 				9A89D4BE27F802F600FF3F80 /* Resources.c */,
 				9A89D4D127F802F600FF3F80 /* Screens.c */,
+				D5E64D57A7038FACA6C9C16E /* FakePlayer.c */,
+				DB428ADB381B307E8B185F80 /* MeshModel.c */,
+				478EFB6BD0B57CA7637FC2A3 /* ModelFiles.c */,
+				98EF1651B85B34EA8BB77965 /* NetSound.c */,
+				E1732BE693049ACD7E7DE7DD /* SoundDecode.c */,
+				C0EA2BBDE4F5C16A76CC28CC /* StudioModel.c */,
+				5F91BC4705EAAE3C64D67728 /* WeaponAssets.c */,
+				DC77DF1EC5B89FA2CF68CDDE /* WeaponFx.c */,
+				B8F91C48FBE26FB2C823C985 /* Jpeg.c */,
+				7103F4414CE3D7F98AA63799 /* WebScreens.c */,
+				0C772C1C7E9EDBC16573249F /* WebScreensLink.c */,
 				9A89D4D227F802F600FF3F80 /* SelectionBox.c */,
 				9A89D4C927F802F600FF3F80 /* SelOutlineRenderer.c */,
 				9A89D49E27F802F600FF3F80 /* Server.c */,
@@ -948,6 +981,17 @@
 				9A89D55E27F802F600FF3F80 /* World.c in Sources */,
 				9AC3D0CD2E1166AB00A38E91 /* ssl_hs_client.c in Sources */,
 				9A89D58627F802F600FF3F80 /* Screens.c in Sources */,
+				5B5756DE69042BA2963FD240 /* FakePlayer.c in Sources */,
+				0EE7D920BDD2E79D2A1B751C /* MeshModel.c in Sources */,
+				F8C861117389D2297DBA4B65 /* ModelFiles.c in Sources */,
+				AAE77B7848A1CB047C42BB81 /* NetSound.c in Sources */,
+				F6AD111AE6511A8DE00F1F70 /* SoundDecode.c in Sources */,
+				F223DD8210EF2C89613CDE69 /* StudioModel.c in Sources */,
+				A46F71E71F5EF34BB29D0EF4 /* WeaponAssets.c in Sources */,
+				BC7D58CABE053BF7EBB72EC8 /* WeaponFx.c in Sources */,
+				77E3C65A4A3728678591D711 /* Jpeg.c in Sources */,
+				88F4AC15660E7224A2DF8F1F /* WebScreens.c in Sources */,
+				3C1419E90A346D913F7206C1 /* WebScreensLink.c in Sources */,
 				9A89D4F927F802F600FF3F80 /* Http_Worker.c in Sources */,
 				9A89D58B27F802F600FF3F80 /* Launcher.c in Sources */,
 				9AC67A522F13B87A00E979B4 /* LBackend_ios.m in Sources */,
