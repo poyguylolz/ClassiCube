@@ -100,6 +100,7 @@ add_library(classicube SHARED
         ../../src/Jpeg.c
         ../../src/WebScreens.c
         ../../src/WebScreensLink.c
+        ../../src/android/WebScreens_Android.c
         ../../src/Animations.c
         ../../src/LBackend.c
         ../../src/SystemFonts.c
