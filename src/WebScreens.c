@@ -23,11 +23,15 @@
 #define NAME_LEN    32
 #define PENDING_MAX  8
 #define IMAGE_MAX_BYTES (8 * 1024 * 1024)
+#define LOCAL_MAX 3 /* each page in the phone's browser uses a lot of memory */
 
 enum ScreenKind { KIND_BLANK, KIND_WEB, KIND_IMAGE };
+/* Which browser is drawing a screen's page */
+enum ScreenBackend { BACKEND_NONE, BACKEND_COMPUTER, BACKEND_PHONE };
 
 struct WebScreen {
-	cc_bool used, remote, gotFrame, loop, paused, globalVolume, keepPixels;
+	cc_bool used, gotFrame, loop, paused, globalVolume, keepPixels;
+	cc_uint8 backend;
 	cc_uint8 kind;
 	int id, httpID;
 	char name[NAME_LEN], url[URL_LEN], title[STRING_SIZE];
@@ -45,7 +49,7 @@ struct WebScreen {
 static struct WebScreen screens[SCREENS_MAX];
 static GfxResourceID screenVb;
 static int nextID;
-static cc_bool chatEnabled = true;
+static cc_bool chatEnabled = true, phoneEnabled = true;
 static int quality = 1;
 static const int qualityW[3] = { 384, 640, 1024 }, qualityH[3] = { 216, 360, 576 }, qualityFps[3] = { 10, 15, 20 };
 static const char* const qualityNames[3] = { "low", "medium", "high" };
@@ -68,7 +72,10 @@ static void Msg_U8(int v)  { msgBuf[msgLen++] = (cc_uint8)v; }
 static void Msg_U16(int v) { Msg_U8(v); Msg_U8(v >> 8); }
 static void Msg_U32(int v) { Msg_U16(v); Msg_U16(v >> 16); }
 static void Msg_Begin(struct WebScreen* s) { msgLen = 0; Msg_U32(s->id); }
-static void Msg_Send(cc_uint8 type) { Link_Send(type, msgBuf, msgLen); }
+static void Msg_Send(struct WebScreen* s, cc_uint8 type) {
+	if (s->backend == BACKEND_PHONE) WebLocal_Send(type, msgBuf, msgLen);
+	else Link_Send(type, msgBuf, msgLen);
+}
 
 static void Msg_Text(const cc_string* str) {
 	int i;
@@ -81,14 +88,14 @@ static void Msg_Text(const cc_string* str) {
 	}
 }
 
-static void Screen_Simple(struct WebScreen* s, cc_uint8 type) { Msg_Begin(s); Msg_Send(type); }
+static void Screen_Simple(struct WebScreen* s, cc_uint8 type) { Msg_Begin(s); Msg_Send(s, type); }
 
 enum MediaOp { MEDIA_VOLUME, MEDIA_PAUSE, MEDIA_PLAY, MEDIA_SEEK, MEDIA_SPEED, MEDIA_LOOP };
 static void Screen_Media(struct WebScreen* s, int op, float value) {
 	union { float f; cc_uint32 u; } bits;
-	if (!s->remote) return;
+	if (!s->backend) return;
 	bits.f = value;
-	Msg_Begin(s); Msg_U8(op); Msg_U32((int)bits.u); Msg_Send(LINK_MEDIA);
+	Msg_Begin(s); Msg_U8(op); Msg_U32((int)bits.u); Msg_Send(s, LINK_MEDIA);
 }
 
 
@@ -165,27 +172,46 @@ static void Screen_Card(struct WebScreen* s, const char* line1, const char* line
 *---------------------------------------------------------Screens---------------------------------------------------------*
 *#########################################################################################################################*/
 static void Screen_CloseRemote(struct WebScreen* s) {
-	if (s->remote) Screen_Simple(s, LINK_CLOSE);
-	s->remote = false;
+	if (s->backend) Screen_Simple(s, LINK_CLOSE);
+	s->backend = BACKEND_NONE;
+}
+
+/* A linked computer is preferred, otherwise the phone's own browser if it has one */
+static int Screen_PickBackend(struct WebScreen* s) {
+	int i, count = 0;
+	if (Link_Ready()) return BACKEND_COMPUTER;
+	if (!phoneEnabled || !WebLocal_Available()) return BACKEND_NONE;
+	for (i = 0; i < SCREENS_MAX; i++) {
+		if (&screens[i] != s && screens[i].used && screens[i].backend == BACKEND_PHONE) count++;
+	}
+	return count < LOCAL_MAX ? BACKEND_PHONE : BACKEND_NONE;
 }
 
 /* Opens (or navigates) this screen's page in the linked computer's browser */
 static void Screen_OpenRemote(struct WebScreen* s) {
 	cc_string url = String_FromReadonly(s->url);
-	if (!Link_Ready()) {
-		Screen_Card(s, "Web screen", "Type /client cef link <address> <code> to view");
+	int backend = Screen_PickBackend(s);
+	if (s->backend != backend) { Screen_CloseRemote(s); s->gotFrame = false; }
+
+	if (backend == BACKEND_NONE) {
+		if (phoneEnabled && WebLocal_Available()) {
+			Screen_Card(s, "Too many web screens", "Close one, or link a computer");
+		} else {
+			Screen_Card(s, "Web screen", "Type /client cef link <address> <code> to view");
+		}
 		return;
 	}
 	Msg_Begin(s);
-	if (s->remote) {
-		Msg_Text(&url); Msg_Send(LINK_NAVIGATE);
+	if (s->backend) {
+		Msg_Text(&url); Msg_Send(s, LINK_NAVIGATE);
 	} else {
-		Msg_U16(s->resW); Msg_U16(s->resH); Msg_Text(&url); Msg_Send(LINK_CREATE);
-		s->remote = true;
+		s->backend = backend;
+		Msg_U16(s->resW); Msg_U16(s->resH); Msg_Text(&url); Msg_Send(s, LINK_CREATE);
 	}
 	s->lastVolume = -1.0f;
 	Screen_Media(s, MEDIA_LOOP, s->loop);
-	if (!s->gotFrame) Screen_Card(s, "Loading..", "The linked computer is opening this page");
+	if (s->paused) Screen_Media(s, MEDIA_PAUSE, 0);
+	if (!s->gotFrame) Screen_Card(s, "Loading..", backend == BACKEND_PHONE ? "Opening this page" : "The linked computer is opening this page");
 }
 
 static cc_bool IsPictureUrl(const cc_string* url) {
@@ -209,7 +235,7 @@ static void Screen_Load(struct WebScreen* s, const char* url) {
 		Screen_Card(s, "Loading picture..", "");
 		s->httpID = Http_AsyncGetData(&str, 0);
 	} else {
-		s->gotFrame = s->remote; /* keep the old page visible while navigating */
+		s->gotFrame = s->backend != BACKEND_NONE; /* keep the old page visible while navigating */
 		s->kind     = KIND_WEB;
 		Screen_OpenRemote(s);
 	}
@@ -439,7 +465,7 @@ static void Screen_CheckDownload(struct WebScreen* s) {
 	if (req.success && Picture_Decode(req.data, req.size, &bmp) && Picture_Fit(&bmp)) {
 		s->gotFrame = true;
 		Screen_SetPixels(s, &bmp);
-	} else if (Link_Ready()) {
+	} else if (Screen_PickBackend(s)) {
 		s->kind = KIND_WEB; s->gotFrame = false; /* let the computer's browser try instead */
 		Screen_OpenRemote(s);
 	} else {
@@ -452,23 +478,50 @@ static void Screen_CheckDownload(struct WebScreen* s) {
 /*########################################################################################################################*
 *----------------------------------------------------------Link-----------------------------------------------------------*
 *#########################################################################################################################*/
-void WebScreens_OnLinkReady(void) {
+/* Moves every web page to whichever browser should now be drawing it */
+static void Screens_Reopen(void) {
 	int i;
 	for (i = 0; i < SCREENS_MAX; i++) {
 		struct WebScreen* s = &screens[i];
 		if (!s->used || s->kind != KIND_WEB) continue;
-		s->remote = false; s->gotFrame = false;
+		if (s->backend && s->backend == Screen_PickBackend(s)) continue;
+		s->gotFrame = false;
 		Screen_OpenRemote(s);
 	}
 }
+
+void WebScreens_OnLinkReady(void) { Screens_Reopen(); }
 
 void WebScreens_OnLinkLost(void) {
 	int i;
 	for (i = 0; i < SCREENS_MAX; i++) {
 		struct WebScreen* s = &screens[i];
-		if (!s->used || s->kind != KIND_WEB) continue;
-		s->remote = false; s->gotFrame = false;
-		Screen_Card(s, "Web screen", "Not linked to a computer");
+		/* the computer closes its side by itself when the connection goes */
+		if (s->used && s->backend == BACKEND_COMPUTER) { s->backend = BACKEND_NONE; s->gotFrame = false; }
+	}
+	Screens_Reopen();
+}
+
+void WebScreens_OnPixels(int id, int width, int height, const cc_uint8* rgba) {
+	struct Bitmap bmp;
+	BitmapCol* dst;
+	int i, j;
+	if (width < 1 || height < 1 || width > 2048 || height > 2048) return;
+	for (i = 0; i < SCREENS_MAX; i++) {
+		struct WebScreen* s = &screens[i];
+		if (!s->used || s->backend != BACKEND_PHONE || s->id != id) continue;
+
+		bmp.width = width; bmp.height = height;
+		bmp.scan0 = (BitmapCol*)Mem_TryAlloc(width * height, sizeof(BitmapCol));
+		if (!bmp.scan0) return;
+		dst = bmp.scan0;
+		for (j = 0; j < width * height; j++, rgba += 4) dst[j] = BitmapCol_Make(rgba[0], rgba[1], rgba[2], 255);
+
+		Mem_Free(s->pixels.scan0); s->pixels.scan0 = NULL; s->keepPixels = false;
+		s->gotFrame = true;
+		Screen_Upload(s, &bmp);
+		Mem_Free(bmp.scan0);
+		return;
 	}
 }
 
@@ -480,7 +533,7 @@ void WebScreens_OnMessage(cc_uint8 type, const cc_uint8* data, int len) {
 	if (len < 4) return;
 	id = data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24);
 	for (i = 0; i < SCREENS_MAX; i++) {
-		if (screens[i].used && screens[i].remote && screens[i].id == id) s = &screens[i];
+		if (screens[i].used && screens[i].backend && screens[i].id == id) s = &screens[i];
 	}
 	if (!s) return;
 
@@ -592,6 +645,7 @@ static void Join(cc_string* dst, const struct Args* a, char separator) {
 	}
 }
 
+static void Screens_SetLimits(void);
 static void Command_Link(const struct Args* a) {
 	if (a->count < 2) { Chat_AddRaw("&e/client cef link <computer address> <code>"); return; }
 	Options_Set("cef-host", &a->rest[0]);
@@ -604,6 +658,7 @@ static void Command_Status(void) {
 	int i, count = 0;
 	for (i = 0; i < SCREENS_MAX; i++) count += screens[i].used;
 	Chat_Add3("&eScreens: %i, computer: %c, quality: %c", &count, Link_Status(), qualityNames[quality]);
+	if (WebLocal_Available()) Chat_Add1("&ePhone's own browser: %c", phoneEnabled ? "on" : "off");
 	Chat_Add1("&eScreen commands typed in chat by others: %c", chatEnabled ? "on" : "off");
 }
 
@@ -624,6 +679,7 @@ static void Command_Help(void) {
 	Chat_AddRaw("&eresolution reload click type enter pause resume seek speed");
 	Chat_AddRaw("&evolume info list search");
 	Chat_AddRaw("&elink <address> <code>, unlink, status, chat on/off, quality low/medium/high");
+	if (WebLocal_Available()) Chat_AddRaw("&ewebview on/off (this phone's own browser)");
 	Chat_AddRaw("&7Without /client, \"cef ..\" in chat applies to everyone using this.");
 }
 
@@ -644,14 +700,25 @@ static cc_bool Command_Local(const cc_string* cmd, const struct Args* a) {
 		Options_SetBool("cef-chat", chatEnabled);
 		Options_SaveIfChanged();
 		Command_Status();
+	} else if (String_CaselessEqualsConst(cmd, "webview") && a->count) {
+		phoneEnabled = String_CaselessEqualsConst(&a->rest[0], "on");
+		Options_SetBool("cef-webview", phoneEnabled);
+		Options_SaveIfChanged();
+		for (i = 0; i < SCREENS_MAX; i++) {
+			struct WebScreen* s = &screens[i];
+			if (phoneEnabled || s->backend != BACKEND_PHONE) continue;
+			Screen_CloseRemote(s); s->gotFrame = false;
+		}
+		Screens_Reopen();
+		Command_Status();
 	} else if (String_CaselessEqualsConst(cmd, "quality") && a->count) {
 		for (i = 0; i < 3; i++) {
 			if (!String_CaselessEqualsConst(&a->rest[0], qualityNames[i])) continue;
 			quality = i;
 			Options_Set("cef-quality", &a->rest[0]);
 			Options_SaveIfChanged();
-			Link_SetLimits(qualityW[i], qualityH[i], qualityFps[i]);
-			Chat_AddRaw("&eQuality set. It applies the next time the computer is linked");
+			Screens_SetLimits();
+			Chat_AddRaw("&eQuality set. It applies to new screens, or the next time the computer is linked");
 		}
 	} else if (String_CaselessEqualsConst(cmd, "help")) {
 		Command_Help();
@@ -766,19 +833,19 @@ static void Command_Run(const struct Sender* who, const cc_string* parts, int co
 		s->width = (int)x; s->height = (int)y;
 	} else if (Is("resolution") && Num(&a, 0, &x) && Num(&a, 1, &y) && x >= 64 && y >= 64 && x <= 1920 && y <= 1080) {
 		s->resW = (int)x; s->resH = (int)y;
-		if (s->remote) { Msg_Begin(s); Msg_U16(s->resW); Msg_U16(s->resH); Msg_Send(LINK_RESIZE); }
+		if (s->backend) { Msg_Begin(s); Msg_U16(s->resW); Msg_U16(s->resH); Msg_Send(s, LINK_RESIZE); }
 	} else if (Is("reload") || Is("refresh")) {
-		if (s->remote) Screen_Simple(s, LINK_RELOAD);
+		if (s->backend) Screen_Simple(s, LINK_RELOAD);
 		else if (s->url[0]) { Mem_Copy(textBuf, s->url, URL_LEN); Screen_Load(s, textBuf); }
 	} else if (Is("click")) {
 		if (Num(&a, 0, &x) && Num(&a, 1, &y)) { ix = (int)x; iy = (int)y; }
 		else if (!Screen_Aim(s, who, &ix, &iy)) { if (who->self) Chat_AddRaw("&cNot looking at a screen"); return; }
-		if (s->remote) { Msg_Begin(s); Msg_U16(ix); Msg_U16(iy); Msg_Send(LINK_CLICK); }
+		if (s->backend) { Msg_Begin(s); Msg_U16(ix); Msg_U16(iy); Msg_Send(s, LINK_CLICK); }
 	} else if (Is("type") && a.count) {
 		Join(&text, &a, ' ');
-		if (s->remote) { Msg_Begin(s); Msg_Text(&text); Msg_Send(LINK_TEXT); }
+		if (s->backend) { Msg_Begin(s); Msg_Text(&text); Msg_Send(s, LINK_TEXT); }
 	} else if (Is("enter")) {
-		if (s->remote) Screen_Simple(s, LINK_ENTER);
+		if (s->backend) Screen_Simple(s, LINK_ENTER);
 	} else if (Is("pause")) {
 		s->paused = true;  Screen_Media(s, MEDIA_PAUSE, 0);
 	} else if (Is("resume")) {
@@ -904,10 +971,25 @@ static void Pending_Run(struct Pending* p) {
 }
 
 
+#ifndef CC_BUILD_ANDROID
+cc_bool WebLocal_Available(void) { return false; }
+void WebLocal_Send(cc_uint8 type, const void* data, int len) { }
+void WebLocal_Tick(void) { }
+#endif
+
+
 /*########################################################################################################################*
 *--------------------------------------------------------Component--------------------------------------------------------*
 *#########################################################################################################################*/
 static struct ScheduledTask2 screensTask;
+
+/* Tells the phone's browser how large and how often pictures may be */
+static void Screens_SetLimits(void) {
+	Link_SetLimits(qualityW[quality], qualityH[quality], qualityFps[quality]);
+	msgLen = 0;
+	Msg_U8(1); Msg_U16(qualityW[quality]); Msg_U16(qualityH[quality]); Msg_U8(qualityFps[quality]);
+	if (WebLocal_Available()) WebLocal_Send(LINK_HELLO, msgBuf, msgLen);
+}
 
 static void Screen_UpdateVolume(struct WebScreen* s) {
 	Vec3 d;
@@ -932,6 +1014,7 @@ static cc_bool Screens_Tick(struct ScheduledTask2* task) {
 	int i;
 
 	Link_Tick(delta);
+	WebLocal_Tick();
 	for (i = 0; i < PENDING_MAX; i++) {
 		if (!pending[i].used || (pending[i].delay -= delta) > 0) continue;
 		if (i == lastPending) lastPending = -1;
@@ -945,7 +1028,7 @@ static cc_bool Screens_Tick(struct ScheduledTask2* task) {
 	for (i = 0; i < SCREENS_MAX; i++) {
 		if (!screens[i].used) continue;
 		Screen_CheckDownload(&screens[i]);
-		if (volumes && screens[i].remote) Screen_UpdateVolume(&screens[i]);
+		if (volumes && screens[i].backend) Screen_UpdateVolume(&screens[i]);
 	}
 	return true;
 }
@@ -962,7 +1045,7 @@ static void Screens_ContextRecreated(void* obj) {
 		struct WebScreen* s = &screens[i];
 		if (!s->used) continue;
 		if (s->keepPixels && s->pixels.scan0) Screen_Upload(s, &s->pixels);
-		else if (s->remote) Screen_Simple(s, LINK_REPAINT);
+		else if (s->backend) Screen_Simple(s, LINK_REPAINT);
 	}
 }
 
@@ -978,7 +1061,8 @@ static void Screens_Init(void) {
 	screensTask.callback = Screens_Tick;
 	ScheduledTask2_Add(&screensTask);
 
-	chatEnabled = Options_GetBool("cef-chat", true);
+	chatEnabled  = Options_GetBool("cef-chat",    true);
+	phoneEnabled = Options_GetBool("cef-webview", true);
 	String_InitArray(host, hostBuf); String_InitArray(code, codeBuf); String_InitArray(q, qualityBuf);
 	Options_Get("cef-host",    &host, "");
 	Options_Get("cef-code",    &code, "");
@@ -986,7 +1070,7 @@ static void Screens_Init(void) {
 	for (i = 0; i < 3; i++) {
 		if (String_CaselessEqualsConst(&q, qualityNames[i])) quality = i;
 	}
-	Link_SetLimits(qualityW[quality], qualityH[quality], qualityFps[quality]);
+	Screens_SetLimits();
 	if (host.length) Link_Connect(&host, &code);
 }
 

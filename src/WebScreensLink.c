@@ -55,7 +55,7 @@ static void Link_CloseSocket(void) {
 static void Link_Fail(const char* reason) {
 	cc_bool wasReady = state == LINK_READY;
 	Link_CloseSocket();
-	if (wasReady) { retries = 0; WebScreens_OnLinkLost(); Chat_AddRaw("&eScreen link lost, retrying.."); }
+	if (wasReady) { retries = 0; state = LINK_OFF; WebScreens_OnLinkLost(); Chat_AddRaw("&eScreen link lost, retrying.."); }
 
 	if ((wasReady || retries > 0) && retries < LINK_MAX_RETRIES) {
 		state = LINK_WAITING; timer = 0; retries++;

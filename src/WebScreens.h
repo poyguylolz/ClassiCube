@@ -32,7 +32,15 @@ const char* Link_Status(void);
 void Link_Send(cc_uint8 type, const void* data, int len);
 void Link_SetLimits(int maxWidth, int maxHeight, int fps);
 
-/* Called by the link */
+/* The phone's own browser (Android's WebView). Takes the same messages as the computer link.
+   Only Android implements it (src/android/WebScreens_Android.c), elsewhere it is unavailable */
+cc_bool WebLocal_Available(void);
+void WebLocal_Send(cc_uint8 type, const void* data, int len);
+void WebLocal_Tick(void);
+/* A finished picture from the phone's browser, pixels are in R,G,B,A byte order */
+void WebScreens_OnPixels(int id, int width, int height, const cc_uint8* rgba);
+
+/* Called by the link and the phone's browser */
 void WebScreens_OnLinkReady(void);
 void WebScreens_OnLinkLost(void);
 void WebScreens_OnMessage(cc_uint8 type, const cc_uint8* data, int len);
