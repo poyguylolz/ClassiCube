@@ -6,6 +6,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.security.KeyStore;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
@@ -28,6 +29,7 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.provider.Settings.Secure;
@@ -304,6 +306,7 @@ public class MainActivity extends Activity
 		attachSurface();
 		super.onResume();
 		pushCmd(CMD_APP_RESUME); 
+		if (webHost != null) webHost.resume();
 	}
 	
 	@Override
@@ -313,6 +316,7 @@ public class MainActivity extends Activity
 		setContentView(new View(this));
 		super.onPause();
 		pushCmd(CMD_APP_PAUSE); 
+		if (webHost != null) webHost.pause();
 	}
 	
 	@Override
@@ -332,6 +336,7 @@ public class MainActivity extends Activity
 	@Override
 	public void onDestroy() {
 		Log.i("CC_WIN", "APP DESTROYED");
+		if (webHost != null) { webHost.destroy(); webHost = null; }
 		super.onDestroy();
 		pushCmd(CMD_APP_DESTROY);
 	}
@@ -539,6 +544,27 @@ public class MainActivity extends Activity
 		}
 	}
 	
+	// ====================================================================
+	// --------------------------- WEB SCREENS ----------------------------
+	// ====================================================================
+	static volatile WebScreenHost webHost;
+
+	// needs virtual displays and evaluateJavascript (Android 4.4)
+	public boolean webAvailable() {
+		return Build.VERSION.SDK_INT >= 19;
+	}
+
+	public void webMessage(int type, byte[] data) {
+		if (!webAvailable()) return;
+		if (webHost == null) webHost = new WebScreenHost(this);
+		webHost.message(type, data);
+	}
+
+	public int webPoll(ByteBuffer dst) {
+		WebScreenHost host = webHost;
+		return host == null ? 0 : host.poll(dst);
+	}
+
 	public String getGameDataDirectory() {
 		// getExternalFilesDir - API level 8
 		return getExternalFilesDir(null).getAbsolutePath();
