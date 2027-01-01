@@ -80,6 +80,8 @@
 		9A89D58327F802F600FF3F80 /* EntityComponents.c in Sources */ = {isa = PBXBuildFile; fileRef = 9A89D4CC27F802F600FF3F80 /* EntityComponents.c */; };
 		9A89D58427F802F600FF3F80 /* Camera.c in Sources */ = {isa = PBXBuildFile; fileRef = 9A89D4CF27F802F600FF3F80 /* Camera.c */; };
 		9A89D58627F802F600FF3F80 /* Screens.c in Sources */ = {isa = PBXBuildFile; fileRef = 9A89D4D127F802F600FF3F80 /* Screens.c */; };
+		E17BD4228D51F54D733DC721 /* WebScreensSync.c in Sources */ = {isa = PBXBuildFile; fileRef = 6EE6247012920549EAAAE2CF /* WebScreensSync.c */; };
+		2FAC33FF33CADED65D3A9FBF /* Zstd.c in Sources */ = {isa = PBXBuildFile; fileRef = EAF958F330DC97A6D6191C1B /* Zstd.c */; };
 		5B5756DE69042BA2963FD240 /* FakePlayer.c in Sources */ = {isa = PBXBuildFile; fileRef = D5E64D57A7038FACA6C9C16E /* FakePlayer.c */; };
 		0EE7D920BDD2E79D2A1B751C /* MeshModel.c in Sources */ = {isa = PBXBuildFile; fileRef = DB428ADB381B307E8B185F80 /* MeshModel.c */; };
 		F8C861117389D2297DBA4B65 /* ModelFiles.c in Sources */ = {isa = PBXBuildFile; fileRef = 478EFB6BD0B57CA7637FC2A3 /* ModelFiles.c */; };
@@ -301,6 +303,8 @@
 		9A89D4CC27F802F600FF3F80 /* EntityComponents.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = EntityComponents.c; sourceTree = "<group>"; };
 		9A89D4CF27F802F600FF3F80 /* Camera.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = Camera.c; sourceTree = "<group>"; };
 		9A89D4D127F802F600FF3F80 /* Screens.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = Screens.c; sourceTree = "<group>"; };
+		6EE6247012920549EAAAE2CF /* WebScreensSync.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = WebScreensSync.c; sourceTree = "<group>"; };
+		EAF958F330DC97A6D6191C1B /* Zstd.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = Zstd.c; sourceTree = "<group>"; };
 		D5E64D57A7038FACA6C9C16E /* FakePlayer.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = FakePlayer.c; sourceTree = "<group>"; };
 		DB428ADB381B307E8B185F80 /* MeshModel.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = MeshModel.c; sourceTree = "<group>"; };
 		478EFB6BD0B57CA7637FC2A3 /* ModelFiles.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = ModelFiles.c; sourceTree = "<group>"; };
@@ -552,6 +556,8 @@
 				9A6C79662BFDDF0600676D27 /* Queue.c */,
 				9A89D4BE27F802F600FF3F80 /* Resources.c */,
 				9A89D4D127F802F600FF3F80 /* Screens.c */,
+				6EE6247012920549EAAAE2CF /* WebScreensSync.c */,
+				EAF958F330DC97A6D6191C1B /* Zstd.c */,
 				D5E64D57A7038FACA6C9C16E /* FakePlayer.c */,
 				DB428ADB381B307E8B185F80 /* MeshModel.c */,
 				478EFB6BD0B57CA7637FC2A3 /* ModelFiles.c */,
@@ -981,6 +987,8 @@
 				9A89D55E27F802F600FF3F80 /* World.c in Sources */,
 				9AC3D0CD2E1166AB00A38E91 /* ssl_hs_client.c in Sources */,
 				9A89D58627F802F600FF3F80 /* Screens.c in Sources */,
+				E17BD4228D51F54D733DC721 /* WebScreensSync.c in Sources */,
+				2FAC33FF33CADED65D3A9FBF /* Zstd.c in Sources */,
 				5B5756DE69042BA2963FD240 /* FakePlayer.c in Sources */,
 				0EE7D920BDD2E79D2A1B751C /* MeshModel.c in Sources */,
 				F8C861117389D2297DBA4B65 /* ModelFiles.c in Sources */,
