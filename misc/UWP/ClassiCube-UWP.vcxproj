@@ -261,6 +261,8 @@
     <ClCompile Include="..\..\src\Jpeg.c" />
     <ClCompile Include="..\..\src\WebScreens.c" />
     <ClCompile Include="..\..\src\WebScreensLink.c" />
+    <ClCompile Include="..\..\src\WebScreensSync.c" />
+    <ClCompile Include="..\..\src\Zstd.c" />
     <ClCompile Include="..\..\src\NetSound.c" />
     <ClCompile Include="..\..\src\SoundDecode.c" />
     <ClCompile Include="..\..\src\WeaponAssets.c" />
