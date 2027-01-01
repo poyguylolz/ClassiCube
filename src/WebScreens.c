@@ -17,9 +17,8 @@
 #include "ExtMath.h"
 #include "String_.h"
 
-#define SCREENS_MAX 12
-#define QUEUE_MAX    6
-#define URL_LEN    512
+#define QUEUE_MAX SCREEN_QUEUE_MAX
+#define URL_LEN   SCREEN_URL_LEN
 #define NAME_LEN    32
 #define PENDING_MAX  8
 #define IMAGE_MAX_BYTES (8 * 1024 * 1024)
@@ -44,6 +43,10 @@ struct WebScreen {
 	int texW, texH;
 	float u2, v2;
 	struct Bitmap pixels; /* kept for pictures and text cards, to restore them after context loss */
+	float mediaTime, speed; /* position in the video, as of timeAt */
+	double timeAt;
+	cc_bool silent;
+	cc_uint32 background;
 };
 
 static struct WebScreen screens[SCREENS_MAX];
@@ -168,6 +171,15 @@ static void Screen_Card(struct WebScreen* s, const char* line1, const char* line
 }
 
 
+static float Screen_Time(const struct WebScreen* s) {
+	return s->mediaTime + (s->paused ? 0 : (float)(Game.Time - s->timeAt) * s->speed);
+}
+static void Screen_SetTime(struct WebScreen* s, float time) {
+	s->mediaTime = time;
+	s->timeAt    = Game.Time;
+}
+
+
 /*########################################################################################################################*
 *---------------------------------------------------------Screens---------------------------------------------------------*
 *#########################################################################################################################*/
@@ -211,6 +223,8 @@ static void Screen_OpenRemote(struct WebScreen* s) {
 	s->lastVolume = -1.0f;
 	Screen_Media(s, MEDIA_LOOP, s->loop);
 	if (s->paused) Screen_Media(s, MEDIA_PAUSE, 0);
+	if (s->speed != 1.0f) Screen_Media(s, MEDIA_SPEED, s->speed);
+	if (Screen_Time(s) > 2.0f) Screen_Media(s, MEDIA_SEEK, Screen_Time(s)); /* carry on from the same place */
 	if (!s->gotFrame) Screen_Card(s, "Loading..", backend == BACKEND_PHONE ? "Opening this page" : "The linked computer is opening this page");
 }
 
@@ -227,6 +241,7 @@ static void Screen_Load(struct WebScreen* s, const char* url) {
 	String_CopyToRaw(s->url, URL_LEN, &str);
 	s->title[0] = '\0';
 	s->paused = false; s->httpID = 0;
+	Screen_SetTime(s, 0);
 	str = String_FromReadonly(s->url);
 
 	if (IsPictureUrl(&str)) {
@@ -290,6 +305,7 @@ static struct WebScreen* Screen_Create(const cc_string* name, const struct Sende
 		s->used = true; s->id = ++nextID;
 		s->width = 16; s->height = 9; s->scale = 0.25f;
 		s->resW = 960; s->resH = 540;
+		s->speed = 1.0f; s->background = 0xFFFFFFFFu;
 		s->volDistance = 28.0f; s->volMultiplier = 1.0f;
 		String_CopyToRaw(s->name, NAME_LEN - 1, name);
 		Screen_MoveTo(s, who);
@@ -553,8 +569,72 @@ void WebScreens_OnMessage(cc_uint8 type, const cc_uint8* data, int len) {
 			s->title[i] = (c >= 32 && c < 127 && c != '&') ? c : '?';
 		}
 		s->title[i] = '\0';
+	} else if (type == LINK_TIME && len == 8) {
+		union { float f; cc_uint32 u; } bits;
+		bits.u = data[4] | (data[5] << 8) | (data[6] << 16) | ((cc_uint32)data[7] << 24);
+		if (bits.f >= 0 && bits.f < 1e7f) Screen_SetTime(s, bits.f);
 	} else if (type == LINK_ENDED) {
 		if (s->queueCount) Screen_Skip(s);
+	}
+}
+
+
+/*########################################################################################################################*
+*---------------------------------------------------------Sharing---------------------------------------------------------*
+*#########################################################################################################################*/
+int WebScreens_Export(struct SharedScreen* list, int max) {
+	int i, count = 0;
+	for (i = 0; i < SCREENS_MAX && count < max; i++) {
+		struct WebScreen* s = &screens[i];
+		struct SharedScreen* o = &list[count];
+		if (!s->used || s->kind == KIND_BLANK) continue;
+		count++;
+
+		Mem_Copy(o->url,   s->url,   URL_LEN);
+		Mem_Copy(o->queue, s->queue, sizeof(s->queue));
+		Mem_Copy(o->name,  s->name,  NAME_LEN);
+		o->queueCount = s->queueCount;
+		o->resW = s->resW; o->resH = s->resH; o->width = s->width; o->height = s->height;
+		o->scale = s->scale; o->pitch = s->pitch; o->yaw = s->yaw; o->pos = s->pos;
+		o->time = Screen_Time(s);
+		o->volume = s->lastVolume < 0 ? s->volMultiplier : s->lastVolume;
+		o->volMultiplier = s->volMultiplier; o->volDistance = s->volDistance;
+		o->globalVolume = s->globalVolume; o->loop = s->loop; o->silent = s->silent;
+		o->autoplay = !s->paused; o->speed = s->speed; o->background = s->background;
+	}
+	return count;
+}
+
+void WebScreens_Import(const struct SharedScreen* list, int count) {
+	static const struct Sender nobody;
+	int i;
+	for (i = 0; i < SCREENS_MAX; i++) {
+		if (screens[i].used) Screen_Remove(&screens[i]);
+	}
+
+	for (i = 0; i < count; i++) {
+		const struct SharedScreen* in = &list[i];
+		cc_string name = String_FromReadonly(in->name);
+		struct WebScreen* s = Screen_Create(&name, &nobody);
+		if (!s) return;
+
+		s->resW = in->resW; s->resH = in->resH; s->width = in->width; s->height = in->height;
+		s->scale = in->scale; s->pitch = in->pitch; s->yaw = in->yaw; s->pos = in->pos;
+		s->volMultiplier = in->volMultiplier; s->volDistance = in->volDistance;
+		s->globalVolume = in->globalVolume; s->loop = in->loop; s->silent = in->silent;
+		s->background = in->background;
+		Screen_Load(s, in->url);
+		Mem_Copy(s->queue, in->queue, sizeof(s->queue));
+		s->queueCount = in->queueCount;
+
+		s->speed = in->speed;
+		if (s->speed != 1.0f) Screen_Media(s, MEDIA_SPEED, s->speed);
+		/* the video has moved on while the answer was on its way (the plugin adds 4 seconds too) */
+		if (in->time > 1.0f) {
+			Screen_SetTime(s, in->time + 4.0f);
+			Screen_Media(s, MEDIA_SEEK, in->time + 4.0f);
+		}
+		if (!in->autoplay) { s->paused = true; Screen_Media(s, MEDIA_PAUSE, 0); }
 	}
 }
 
@@ -659,6 +739,7 @@ static void Command_Status(void) {
 	for (i = 0; i < SCREENS_MAX; i++) count += screens[i].used;
 	Chat_Add3("&eScreens: %i, computer: %c, quality: %c", &count, Link_Status(), qualityNames[quality]);
 	if (WebLocal_Available()) Chat_Add1("&ePhone's own browser: %c", phoneEnabled ? "on" : "off");
+	Chat_Add1("&eSharing screens with other players: %c", WebSync_Sharing() ? "on" : "off");
 	Chat_Add1("&eScreen commands typed in chat by others: %c", chatEnabled ? "on" : "off");
 }
 
@@ -679,6 +760,7 @@ static void Command_Help(void) {
 	Chat_AddRaw("&eresolution reload click type enter pause resume seek speed");
 	Chat_AddRaw("&evolume info list search");
 	Chat_AddRaw("&elink <address> <code>, unlink, status, chat on/off, quality low/medium/high");
+	Chat_AddRaw("&esync (get screens from others), share on/off");
 	if (WebLocal_Available()) Chat_AddRaw("&ewebview on/off (this phone's own browser)");
 	Chat_AddRaw("&7Without /client, \"cef ..\" in chat applies to everyone using this.");
 }
@@ -700,6 +782,11 @@ static cc_bool Command_Local(const cc_string* cmd, const struct Args* a) {
 		Options_SetBool("cef-chat", chatEnabled);
 		Options_SaveIfChanged();
 		Command_Status();
+	} else if (String_CaselessEqualsConst(cmd, "sync")) {
+		WebSync_Query(true);
+	} else if (String_CaselessEqualsConst(cmd, "share") && a->count) {
+		WebSync_SetSharing(String_CaselessEqualsConst(&a->rest[0], "on"));
+		Chat_AddRaw("&eSharing saved. Reconnect to the server for it to fully apply");
 	} else if (String_CaselessEqualsConst(cmd, "webview") && a->count) {
 		phoneEnabled = String_CaselessEqualsConst(&a->rest[0], "on");
 		Options_SetBool("cef-webview", phoneEnabled);
@@ -847,13 +934,18 @@ static void Command_Run(const struct Sender* who, const cc_string* parts, int co
 	} else if (Is("enter")) {
 		if (s->backend) Screen_Simple(s, LINK_ENTER);
 	} else if (Is("pause")) {
+		Screen_SetTime(s, Screen_Time(s));
 		s->paused = true;  Screen_Media(s, MEDIA_PAUSE, 0);
 	} else if (Is("resume")) {
+		Screen_SetTime(s, Screen_Time(s));
 		s->paused = false; Screen_Media(s, MEDIA_PLAY, 0);
 	} else if ((Is("seek") || Is("time")) && a.count && ParseTime(&a.rest[0], &value)) {
+		Screen_SetTime(s, value);
 		Screen_Media(s, MEDIA_SEEK, value);
 		if (!a.paused) Screen_Media(s, MEDIA_PLAY, 0);
 	} else if ((Is("speed") || Is("rate")) && Num(&a, 0, &x) && x >= 0.1f && x <= 4) {
+		Screen_SetTime(s, Screen_Time(s));
+		s->speed = x;
 		Screen_Media(s, MEDIA_SPEED, x);
 	} else if (Is("volume") && Num(&a, 0, &x) && x >= 0) {
 		s->globalVolume = a.global;
@@ -1015,6 +1107,7 @@ static cc_bool Screens_Tick(struct ScheduledTask2* task) {
 
 	Link_Tick(delta);
 	WebLocal_Tick();
+	WebSync_Tick(delta);
 	for (i = 0; i < PENDING_MAX; i++) {
 		if (!pending[i].used || (pending[i].delay -= delta) > 0) continue;
 		if (i == lastPending) lastPending = -1;
@@ -1072,6 +1165,17 @@ static void Screens_Init(void) {
 	}
 	Screens_SetLimits();
 	if (host.length) Link_Connect(&host, &code);
+	WebSync_Init();
+}
+
+static void Screens_NewMap(void) {
+	Screens_RemoveAll();
+	WebSync_Reset();
+}
+
+static void Screens_Reset(void) {
+	Screens_NewMap();
+	WebSync_Disconnected();
 }
 
 static void Screens_Free(void) {
@@ -1083,6 +1187,7 @@ static void Screens_Free(void) {
 struct IGameComponent WebScreens_Component = {
 	Screens_Init,      /* Init  */
 	Screens_Free,      /* Free  */
-	Screens_RemoveAll, /* Reset */
-	Screens_RemoveAll  /* OnNewMap */
+	Screens_Reset,     /* Reset */
+	Screens_NewMap,    /* OnNewMap */
+	WebSync_MapLoaded  /* OnNewMapLoaded */
 };

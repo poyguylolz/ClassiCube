@@ -2,6 +2,7 @@
 #define CC_WEBSCREENS_H
 #include "Core.h"
 #include "String_.h"
+#include "Vectors.h"
 /* In-world screens (a portable take on the ClassiCube CEF plugin)
      WebScreens.c     - screens, commands, drawing, pictures. Works on every platform
      WebScreensLink.c - optional network link to a computer running misc/cef_host/cef_host.py,
@@ -21,7 +22,7 @@ enum LinkMsg {
 	LINK_CLICK = 'K', LINK_TEXT = 'T', LINK_ENTER = 'E', LINK_RELOAD = 'R', LINK_MEDIA = 'M',
 	LINK_ACK = 'A', LINK_REPAINT = 'Q',
 	/* from the computer */
-	LINK_OK = 'h', LINK_ERROR = 'e', LINK_FRAME = 'F', LINK_TITLE = 't', LINK_ENDED = 'd'
+	LINK_OK = 'h', LINK_ERROR = 'e', LINK_FRAME = 'F', LINK_TITLE = 't', LINK_ENDED = 'd', LINK_TIME = 'p'
 };
 
 void Link_Connect(const cc_string* host, const cc_string* code);
@@ -31,6 +32,36 @@ cc_bool Link_Ready(void);
 const char* Link_Status(void);
 void Link_Send(cc_uint8 type, const void* data, int len);
 void Link_SetLimits(int maxWidth, int maxHeight, int fps);
+
+/* One screen, as swapped with other players (matches what the CEF plugin sends) */
+#define SCREEN_URL_LEN 512
+#define SCREEN_QUEUE_MAX 6
+#define SCREENS_MAX 12
+struct SharedScreen {
+	char url[SCREEN_URL_LEN], queue[SCREEN_QUEUE_MAX][SCREEN_URL_LEN];
+	char name[32];
+	int queueCount, resW, resH, width, height;
+	float scale, pitch, yaw;
+	Vec3 pos;
+	float time, volume, volMultiplier, volDistance, speed;
+	cc_bool globalVolume, loop, silent, autoplay;
+	cc_uint32 background;
+};
+int  WebScreens_Export(struct SharedScreen* list, int max);
+/* Replaces all screens with the given ones */
+void WebScreens_Import(const struct SharedScreen* list, int count);
+
+/* WebScreensSync.c: swapping screens with other players, the same way the CEF plugin does */
+void WebSync_Init(void);
+void WebSync_Tick(float delta);
+void WebSync_Reset(void);
+void WebSync_Disconnected(void);
+void WebSync_MapLoaded(void);
+void WebSync_Query(cc_bool manual);
+void WebSync_SetSharing(cc_bool on);
+cc_bool WebSync_Sharing(void);
+/* Returns true if a chat line is part of the exchange and should not be shown */
+cc_bool WebSync_FilterChat(const cc_string* text, int msgType);
 
 /* The phone's own browser (Android's WebView). Takes the same messages as the computer link.
    Only Android implements it (src/android/WebScreens_Android.c), elsewhere it is unavailable */

@@ -1,4 +1,5 @@
 #include "Chat.h"
+#include "WebScreens.h"
 #include "Commands.h"
 #include "String_.h"
 #include "Stream.h"
@@ -207,6 +208,7 @@ void Chat_Add(const cc_string* text) { Chat_AddOf(text, MSG_TYPE_NORMAL); }
 
 void Chat_AddOf(const cc_string* text, int msgType) {
 	cc_string str;
+	if (WebSync_FilterChat(text, msgType)) return;
 	if (msgType == MSG_TYPE_NORMAL) {
 		/* Check for chat overflow (see issue #837) */
 		/* This happens because Offset/Length are packed into a single 32 bit value, */
