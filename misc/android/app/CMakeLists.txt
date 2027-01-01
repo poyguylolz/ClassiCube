@@ -101,6 +101,8 @@ add_library(classicube SHARED
         ../../src/WebScreens.c
         ../../src/WebScreensLink.c
         ../../src/android/WebScreens_Android.c
+        ../../src/WebScreensSync.c
+        ../../src/Zstd.c
         ../../src/Animations.c
         ../../src/LBackend.c
         ../../src/SystemFonts.c
