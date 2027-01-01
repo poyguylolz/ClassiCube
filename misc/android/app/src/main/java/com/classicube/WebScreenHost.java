@@ -78,6 +78,13 @@ final class WebScreenHost {
 		return 0;
 	}
 
+	// video position, so it can be passed on to other players
+	private void addTime(int id, float seconds) {
+		ByteBuffer buf = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN);
+		buf.put((byte)'p').putInt(id).putFloat(seconds);
+		if (events.size() < 64) events.add(buf.array());
+	}
+
 	private void addEvent(char type, int id, String text) {
 		byte[] utf8;
 		try {
@@ -185,7 +192,7 @@ final class WebScreenHost {
 		private ImageReader reader;
 		private Image latest; // newest picture not yet given to the game
 		private boolean closed, ended, looping, paused;
-		private float volume = -1, speed = -1;
+		private float volume = -1, speed = -1, seek = -1;
 		private int pageWidth, pageHeight, width, height;
 		private long lastFrame;
 		private String url = "";
@@ -303,6 +310,7 @@ final class WebScreenHost {
 			if (!isWebUrl(target)) return;
 			url = target;
 			ended = false;
+			seek = -1;
 			web.loadUrl(target);
 		}
 
@@ -350,7 +358,7 @@ final class WebScreenHost {
 			case 0: volume = Math.min(Math.max(value, 0), 1); media("m.volume=" + volume); break;
 			case 1: paused = true;  media("m.pause()"); break;
 			case 2: paused = false; media("m.play()");  break;
-			case 3: media("m.currentTime=" + Math.max(value, 0)); break;
+			case 3: seek = Math.max(value, 0); applyMedia(); break; // once the video has loaded
 			case 4: speed = Math.min(Math.max(value, 0.1f), 4); media("m.playbackRate=" + speed); break;
 			case 5: looping = value != 0; break;
 			}
@@ -358,15 +366,33 @@ final class WebScreenHost {
 
 		void applyMedia() {
 			if (closed) return;
-			String code = "(function(){var e=false;document.querySelectorAll('video,audio').forEach(function(m){"
+			final float wanted = seek;
+			String code = "(function(){var e=false,p=-1,k=false;document.querySelectorAll('video,audio').forEach(function(m){"
+					+ "var d=m.duration;"
+					+ (wanted >= 0
+						? "if(m.readyState>0){if(isFinite(d))m.currentTime=" + (looping ? "d>0?" + wanted + "%d:0" : "Math.min(" + wanted + ",d)") + ";k=true;}"
+						: "if(p<0&&isFinite(d)&&m.currentTime>0)p=m.currentTime;")
 					+ (volume >= 0 ? "m.volume=" + volume + ";" : "")
 					+ (speed  >= 0 ? "m.playbackRate=" + speed + ";" : "")
 					+ (looping ? "m.loop=true;" : "")
 					+ (paused  ? "m.pause();"   : "")
-					+ "if(m.ended&&m.duration>30)e=true;});return e;})()";
+					+ "if(m.ended&&m.duration>30)e=true;});return [e,p,k];})()";
 			web.evaluateJavascript(code, new ValueCallback<String>() {
 				public void onReceiveValue(String result) {
-					boolean done = "true".equals(result);
+					// looks like [false,12.5,false]
+					String[] parts = result == null ? new String[0] : result.replace("[", "").replace("]", "").split(",");
+					if (parts.length != 3) return;
+					boolean done = "true".equals(parts[0]);
+					if ("true".equals(parts[2])) {
+						if (seek == wanted) seek = -1;
+					} else if (wanted < 0 && seek < 0) {
+						try {
+							float time = Float.parseFloat(parts[1]);
+							if (time >= 0) addTime(id, time);
+						} catch (NumberFormatException e) {
+							Log.w("CC_WEB", "bad time", e);
+						}
+					}
 					if (done && !ended) addEvent('d', id, "");
 					ended = done;
 				}
