@@ -361,6 +361,13 @@ cc_bool Block_IsFaceHidden(BlockID block, BlockID other, int face) {
 	/* e.g. sprite blocks, default leaves, will not cull any other blocks */
 	if (!Block_MightCull(block, other)) return false;
 
+	/* A full size block next to another of itself (e.g. water next to water) always hides the shared face */
+	if (block == other) {
+		bMin = Blocks.MinBB[block]; bMax = Blocks.MaxBB[block];
+		if (bMin.x == 0.0f && bMin.y == 0.0f && bMin.z == 0.0f
+			&& bMax.x == 1.0f && bMax.y == 1.0f && bMax.z == 1.0f) return true;
+	}
+
 	bMin = Blocks.MinBB[block]; bMax = Blocks.MaxBB[block];
 	oMin = Blocks.MinBB[other]; oMax = Blocks.MaxBB[other];
 

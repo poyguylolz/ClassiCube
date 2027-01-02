@@ -660,7 +660,7 @@ static void AllocateChunks(void) {
 
 static void ResetPartFlags(void) {
 	int i;
-	for (i = 0; i < ATLAS1D_MAX_ATLASES; i++) {
+	for (i = 0; i < MapRenderer_1DUsedCount; i++) {
 		checkNormParts[i] = true;
 		hasNormParts[i]   = false;
 		checkTranParts[i] = true;

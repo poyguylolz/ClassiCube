@@ -55,6 +55,13 @@ struct Builder1DPart {
 The first ATLAS1D_MAX_ATLASES parts are for normal parts, remainder are for translucent parts. */
 static CC_BIG_VAR struct Builder1DPart Builder_Parts[ATLAS1D_MAX_ATLASES * 2];
 static struct VertexTextured* Builder_Vertices;
+/* There is room for ATLAS1D_MAX_ATLASES (512) parts, but usually only 1 or 2 texture atlases are in use. */
+/* Tracking the highest one used avoids clearing and summing ~1000 empty parts for every single chunk */
+static int Builder_PartsUsed = ATLAS1D_MAX_ATLASES;
+
+static CC_INLINE void Builder_UsePart(int i) {
+	if (i >= Builder_PartsUsed) Builder_PartsUsed = i + 1;
+}
 
 static int Builder1DPart_VerticesCount(struct Builder1DPart* part) {
 	int i, count = part->sCount;
@@ -83,8 +90,9 @@ static int Builder1DPart_CalcOffsets(struct Builder1DPart* part, int offset) {
 
 static int Builder_TotalVerticesCount(void) {
 	int i, count = 0;
-	for (i = 0; i < ATLAS1D_MAX_ATLASES * 2; i++) {
+	for (i = 0; i < Builder_PartsUsed; i++) {
 		count += Builder1DPart_VerticesCount(&Builder_Parts[i]);
+		count += Builder1DPart_VerticesCount(&Builder_Parts[i + ATLAS1D_MAX_ATLASES]);
 	}
 	return count;
 }
@@ -96,6 +104,7 @@ static int Builder_TotalVerticesCount(void) {
 static void AddSpriteVertices(BlockID block) {
 	int i = Atlas1D_Index(Block_Tex(block, FACE_XMAX));
 	struct Builder1DPart* part = &Builder_Parts[i];
+	Builder_UsePart(i);
 	part->sCount += 4 * 4;
 }
 
@@ -103,6 +112,7 @@ static void AddVertices(BlockID block, Face face) {
 	int baseOffset = (Blocks.Draw[block] == DRAW_TRANSLUCENT) * ATLAS1D_MAX_ATLASES;
 	int i = Atlas1D_Index(Block_Tex(block, face));
 	struct Builder1DPart* part = &Builder_Parts[baseOffset + i];
+	Builder_UsePart(i);
 	part->faces.count[face] += 4;
 }
 
@@ -185,6 +195,20 @@ static void PrepareChunk(int x1, int y1, int z1) {
 				/* Sprites can't be stretched, nor can then be they hidden by other blocks. */
 				/* Note sprites are drawn using DrawSprite and not with any of the DrawXFace. */
 				if (Blocks.Draw[b] == DRAW_SPRITE) { AddSpriteVertices(b); continue; }
+
+				/* Most blocks in a map are buried underground, with every face hidden. */
+				/*  Detect that up front, instead of testing each of the 6 faces separately */
+				if (Blocks.FullOpaque[b]
+					&& x != 0 && x != World.MaxX && z != 0 && z != World.MaxZ && y != 0
+					&& Blocks.FullOpaque[Builder_Chunk[cIndex - 1]]
+					&& Blocks.FullOpaque[Builder_Chunk[cIndex + 1]]
+					&& Blocks.FullOpaque[Builder_Chunk[cIndex - EXTCHUNK_SIZE]]
+					&& Blocks.FullOpaque[Builder_Chunk[cIndex + EXTCHUNK_SIZE]]
+					&& Blocks.FullOpaque[Builder_Chunk[cIndex - EXTCHUNK_SIZE_2]]
+					&& Blocks.FullOpaque[Builder_Chunk[cIndex + EXTCHUNK_SIZE_2]]) {
+					Mem_Set(&Builder_Counts[index], 0, FACE_COUNT);
+					continue;
+				}
 
 				Builder_X = x; Builder_Y = y; Builder_Z = z;
 				Builder_FullBright = Blocks.Brightness[b];
@@ -300,14 +324,10 @@ for (yy = -1; yy < 17; ++yy) {\
 		if (z < 0) continue;\
 		if (z >= World.Length) break;\
 \
-		index  = World_Pack(x1 - 1, y, z);\
-		cIndex = Builder_PackChunk(-1, yy, zz);\
+		index  = World_Pack(x1 + xStart, y, z);\
+		cIndex = Builder_PackChunk(xStart, yy, zz);\
 \
-		for (xx = -1; xx < 17; ++xx, ++index, ++cIndex) {\
-			x = xx + x1;\
-			if (x < 0) continue;\
-			if (x >= World.Width) break;\
-\
+		for (xx = xStart; xx < xEnd; ++xx, ++index, ++cIndex) {\
 			block  = get_block;\
 			allAir = allAir && Blocks.Draw[block] == DRAW_GAS;\
 			Builder_Chunk[cIndex] = block;\
@@ -321,7 +341,9 @@ static cc_bool ReadBorderChunkData(int x1, int y1, int z1, cc_bool* outAllAir) {
 	cc_bool allAir = true;
 	int index, cIndex;
 	BlockID block;
-	int xx, yy, zz, x, y, z;
+	int xx, yy, zz, y, z;
+	int xStart = x1 > 0 ? -1 : 0;
+	int xEnd   = min(17, World.Width - x1);
 
 #ifndef EXTENDED_BLOCKS
 	ReadBorderChunkBody(blocks[index]);
@@ -366,39 +388,71 @@ static void OutputChunkPartsMeta(int x, int y, int z, struct ChunkInfo* info) {
 
 /* Flood fills the non-opaque cells of the chunk, to work out which pairs of chunk faces can see each other */
 /* (cells outside the world are air in Builder_Chunk, so they are correctly treated as see-through) */
+/* Each row of 16 cells along the X axis is stored as a 16 bit mask, so a whole row is filled at once */
 static void Builder_CalcFaceLinks(cc_uint8* links) {
-	static cc_uint8  visited[CHUNK_SIZE_3];
-	static cc_uint16 stack[CHUNK_SIZE_3];
-	int i, j, x, y, z, f, count, faces;
+	static cc_uint16 unvisited[CHUNK_SIZE_2]; /* see-through cells not yet in any region */
+	static cc_uint16 pending[CHUNK_SIZE_2];   /* cells added to the current region but not yet spread from */
+	static cc_uint8  queue[CHUNK_SIZE_2];
+	int i, j, x, y, z, f, count, faces, opaque;
+	cc_uint32 row, grown, add;
+	const BlockID* src;
 
-	for (f = 0; f < FACE_COUNT; f++) links[f] = 0;
-	for (i = 0; i < CHUNK_SIZE_3; i++) {
-		x = i & CHUNK_MASK; z = (i >> 4) & CHUNK_MASK; y = i >> 8;
-		visited[i] = Blocks.FullOpaque[Builder_Chunk[Builder_PackChunk(x, y, z)]];
+	opaque = 0;
+	for (i = 0; i < CHUNK_SIZE_2; i++) {
+		y = i >> 4; z = i & CHUNK_MASK;
+		src = &Builder_Chunk[Builder_PackChunk(0, y, z)];
+		row = 0;
+		for (x = 0; x < CHUNK_SIZE; x++) {
+			if (Blocks.FullOpaque[src[x]]) { opaque++; } else { row |= 1u << x; }
+		}
+		unvisited[i] = row;
 	}
 
-	for (i = 0; i < CHUNK_SIZE_3; i++) {
-		if (visited[i]) continue;
-		x = i & CHUNK_MASK; z = (i >> 4) & CHUNK_MASK; y = i >> 8;
-		/* only regions that touch the outside of the chunk matter */
-		if (x != 0 && x != CHUNK_MAX && y != 0 && y != CHUNK_MAX && z != 0 && z != CHUNK_MAX) continue;
+	/* There are 256 separate routes between any two faces of a chunk, so with fewer opaque blocks */
+	/*  than that every face can definitely still see every other face (no need to flood fill) */
+	if (opaque < CHUNK_SIZE_2) {
+		for (f = 0; f < FACE_COUNT; f++) links[f] = MAPRENDERER_ALL_FACES;
+		return;
+	}
+	for (f = 0; f < FACE_COUNT; f++) links[f] = 0;
 
-		visited[i] = true; stack[0] = i; count = 1; faces = 0;
-#define Visit(n) if (!visited[n]) { visited[n] = true; stack[count++] = (n); }
-		while (count) {
-			j = stack[--count];
-			x = j & CHUNK_MASK; z = (j >> 4) & CHUNK_MASK; y = j >> 8;
+	for (i = 0; i < CHUNK_SIZE_2; i++) {
+		y = i >> 4; z = i & CHUNK_MASK;
 
-			if (x == 0)         { faces |= FACE_BIT_XMIN; } else { Visit(j - 1); }
-			if (x == CHUNK_MAX) { faces |= FACE_BIT_XMAX; } else { Visit(j + 1); }
-			if (z == 0)         { faces |= FACE_BIT_ZMIN; } else { Visit(j - 16); }
-			if (z == CHUNK_MAX) { faces |= FACE_BIT_ZMAX; } else { Visit(j + 16); }
-			if (y == 0)         { faces |= FACE_BIT_YMIN; } else { Visit(j - 256); }
-			if (y == CHUNK_MAX) { faces |= FACE_BIT_YMAX; } else { Visit(j + 256); }
-		}
-#undef Visit
-		for (f = 0; f < FACE_COUNT; f++) {
-			if (faces & (1 << f)) links[f] |= faces;
+		for (;;) {
+			/* only regions that touch the outside of the chunk matter */
+			row = unvisited[i];
+			if (y != 0 && y != CHUNK_MAX && z != 0 && z != CHUNK_MAX) row &= 0x8001;
+			if (!row) break;
+
+			row &= 0u - row; /* start from the lowest such cell */
+			unvisited[i] &= ~row;
+			pending[i] = row; queue[0] = i; count = 1; faces = 0;
+
+#define Spread(n) add = row & unvisited[n]; if (add) { unvisited[n] &= ~add; if (!pending[n]) queue[count++] = (n); pending[n] |= add; }
+			while (count) {
+				j = queue[--count];
+				row = pending[j]; pending[j] = 0;
+
+				/* spread along the X axis as far as possible */
+				for (;;) {
+					grown = ((row << 1) | (row >> 1)) & unvisited[j];
+					if (!grown) break;
+					row |= grown; unvisited[j] &= ~grown;
+				}
+
+				if (row & 0x0001) faces |= FACE_BIT_XMIN;
+				if (row & 0x8000) faces |= FACE_BIT_XMAX;
+
+				if ((j & CHUNK_MASK) == 0)         { faces |= FACE_BIT_ZMIN; } else { Spread(j - 1);  }
+				if ((j & CHUNK_MASK) == CHUNK_MAX) { faces |= FACE_BIT_ZMAX; } else { Spread(j + 1);  }
+				if ((j >> 4) == 0)                 { faces |= FACE_BIT_YMIN; } else { Spread(j - 16); }
+				if ((j >> 4) == CHUNK_MAX)         { faces |= FACE_BIT_YMAX; } else { Spread(j + 16); }
+			}
+#undef Spread
+			for (f = 0; f < FACE_COUNT; f++) {
+				if (faces & (1 << f)) links[f] |= faces;
+			}
 		}
 	}
 }
@@ -495,6 +549,10 @@ cc_bool Builder_MakeChunk(struct ChunkInfo* info) {
 				if (Blocks.Draw[Builder_Block] == DRAW_GAS) continue;
 
 				index = Builder_PackCount(xx, yy, zz);
+				/* Nothing at all to draw for hidden blocks (sprites never have their counts cleared) */
+				if (!(Builder_Counts[index + 0] | Builder_Counts[index + 1] | Builder_Counts[index + 2] |
+					  Builder_Counts[index + 3] | Builder_Counts[index + 4] | Builder_Counts[index + 5])) continue;
+
 				Builder_ChunkIndex = cIndex;
 				Builder_RenderBlock(index, x, y, z);
 			}
@@ -527,13 +585,16 @@ static cc_bool Builder_OccludedLiquid(int chunkIndex) {
 }
 
 static void DefaultPrePrepateChunk(void) {
-	Mem_Set(Builder_Parts, 0, sizeof(Builder_Parts));
+	/* Only the parts the previous chunk added vertices to need to be cleared */
+	Mem_Set(Builder_Parts,                       0, Builder_PartsUsed * sizeof(struct Builder1DPart));
+	Mem_Set(Builder_Parts + ATLAS1D_MAX_ATLASES, 0, Builder_PartsUsed * sizeof(struct Builder1DPart));
+	Builder_PartsUsed = 0;
 }
 
 static void DefaultPostStretchChunk(void) {
 	int i, j, offset;
 	offset = 0;
-	for (i = 0; i < ATLAS1D_MAX_ATLASES; i++) {
+	for (i = 0; i < Builder_PartsUsed; i++) {
 		j = i + ATLAS1D_MAX_ATLASES;
 
 		offset = Builder1DPart_CalcOffsets(&Builder_Parts[i], offset);
@@ -638,13 +699,21 @@ static PackedCol Normal_LightColor(int x, int y, int z, Face face, BlockID block
 	return 0; /* should never happen */
 }
 
+/* Light colour of the first face in the run being stretched (only calculated when needed) */
+static PackedCol normal_stretchCol;
+static cc_bool normal_stretchColValid;
+
 static cc_bool Normal_CanStretch(BlockID initial, int chunkIndex, int x, int y, int z, Face face) {
 	BlockID cur = Builder_Chunk[chunkIndex];
 
 	if (cur != initial || Block_IsFaceHiddenFast(cur, Builder_Chunk[chunkIndex + Builder_Offsets[face]], face)) return false;
 	if (Builder_FullBright) return true;
 
-	return Normal_LightColor(Builder_X, Builder_Y, Builder_Z, face, initial) == Normal_LightColor(x, y, z, face, cur);
+	if (!normal_stretchColValid) {
+		normal_stretchCol      = Normal_LightColor(Builder_X, Builder_Y, Builder_Z, face, initial);
+		normal_stretchColValid = true;
+	}
+	return normal_stretchCol == Normal_LightColor(x, y, z, face, cur);
 }
 
 static int NormalBuilder_StretchXLiquid(int countIndex, int x, int y, int z, int chunkIndex, BlockID block) {
@@ -655,6 +724,7 @@ static int NormalBuilder_StretchXLiquid(int countIndex, int x, int y, int z, int
 	chunkIndex++;
 	countIndex += FACE_COUNT;
 	stretchTile = (Blocks.CanStretch[block] & (1 << FACE_YMAX)) != 0;
+	normal_stretchColValid = false;
 
 	while (x < Builder_ChunkEndX && stretchTile && Normal_CanStretch(block, chunkIndex, x, y, z, FACE_YMAX) && !Builder_OccludedLiquid(chunkIndex)) {
 		Builder_Counts[countIndex] = 0;
@@ -673,6 +743,7 @@ static int NormalBuilder_StretchX(int countIndex, int x, int y, int z, int chunk
 	chunkIndex++;
 	countIndex += FACE_COUNT;
 	stretchTile = (Blocks.CanStretch[block] & (1 << face)) != 0;
+	normal_stretchColValid = false;
 
 	while (x < Builder_ChunkEndX && stretchTile && Normal_CanStretch(block, chunkIndex, x, y, z, face)) {
 		Builder_Counts[countIndex] = 0;
@@ -691,6 +762,7 @@ static int NormalBuilder_StretchZ(int countIndex, int x, int y, int z, int chunk
 	chunkIndex += EXTCHUNK_SIZE;
 	countIndex += CHUNK_SIZE * FACE_COUNT;
 	stretchTile = (Blocks.CanStretch[block] & (1 << face)) != 0;
+	normal_stretchColValid = false;
 
 	while (z < Builder_ChunkEndZ && stretchTile && Normal_CanStretch(block, chunkIndex, x, y, z, face)) {
 		Builder_Counts[countIndex] = 0;
@@ -859,7 +931,10 @@ enum ADV_MASK {
 /* - bit 0 set: Y-1 is in light */
 /* - bit 1 set: Y   is in light */
 /* - bit 2 set: Y+1 is in light */
-static int Adv_Lit(int x, int y, int z, int cIndex) {
+static cc_uint8 adv_litCache[EXTCHUNK_SIZE_3];
+#define ADV_LIT_UNKNOWN 0xFF
+
+static int Adv_CalcLit(int x, int y, int z, int cIndex) {
 	int flags, offset, lightFlags;
 	BlockID block;
 	if (y < 0 || y >= World.Height) return LIT_M1 | LIT_CC | LIT_P1; /* all faces lit */
@@ -892,6 +967,16 @@ static int Adv_Lit(int x, int y, int z, int cIndex) {
 	if (Blocks.Brightness[block])                       flags |= LIT_CC;
 	if (Blocks.Brightness[Builder_Chunk[cIndex + 324]]) flags |= LIT_P1;
 	
+	return flags;
+}
+
+/* The same cell is looked at by up to 9 neighbouring blocks, for up to 6 faces each */
+static CC_INLINE int Adv_Lit(int x, int y, int z, int cIndex) {
+	int flags = adv_litCache[cIndex];
+	if (flags != ADV_LIT_UNKNOWN) return flags;
+
+	flags = Adv_CalcLit(x, y, z, cIndex);
+	adv_litCache[cIndex] = flags;
 	return flags;
 }
 
@@ -940,10 +1025,10 @@ static int adv_masks[FACE_COUNT] = {
 
 static cc_bool Adv_CanStretch(BlockID initial, int chunkIndex, int x, int y, int z, Face face) {
 	BlockID cur = Builder_Chunk[chunkIndex];
+	if (cur != initial) return false;
 	adv_bitFlags[chunkIndex] = Adv_ComputeLightFlags(x, y, z, chunkIndex);
 
-	return cur == initial
-		&& !Block_IsFaceHiddenFast(cur, Builder_Chunk[chunkIndex + Builder_Offsets[face]], face)
+	return !Block_IsFaceHiddenFast(cur, Builder_Chunk[chunkIndex + Builder_Offsets[face]], face)
 		&& (adv_initBitFlags == adv_bitFlags[chunkIndex]
 		/* Check that this face is either fully bright or fully in shadow */
 		&& (adv_initBitFlags == 0 || (adv_initBitFlags & adv_masks[face]) == adv_masks[face]));
@@ -1310,6 +1395,7 @@ static void Adv_PrePrepareChunk(void) {
 	int i;
 	DefaultPrePrepateChunk();
 	adv_bitFlags = Builder_BitFlags;
+	Mem_Set(adv_litCache, ADV_LIT_UNKNOWN, sizeof(adv_litCache));
 
 	for (i = 0; i <= 4; i++) {
 		adv_lerp[i]  = PackedCol_Lerp(Env.ShadowCol,   Env.SunCol,   i / 4.0f);

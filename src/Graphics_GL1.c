@@ -284,6 +284,28 @@ void Gfx_DrawVb_IndexedTris(int verticesCount) {
 	_glDrawElements(GL_TRIANGLES, ICOUNT(verticesCount), GL_UNSIGNED_SHORT, IB_PTR);
 }
 
+#if !defined CC_BUILD_GL11_FALLBACK
+/* The vertex pointers only need to be set up once per chunk, as the shared index buffer is just a */
+/*  list of quads. Any run of quads can then be drawn by starting partway through the index buffer */
+void Gfx_BindVb_Textured(GfxResourceID vb) {
+	Gfx_BindVb(vb);
+	GL_SetupVbTextured();
+}
+
+void Gfx_DrawIndexedTris_T2fC4b(int verticesCount, int startVertex, DrawHints hints) {
+	if (startVertex + verticesCount > GFX_MAX_VERTICES) {
+		GL_SetupVbTextured_Range(startVertex);
+		_glDrawElements(GL_TRIANGLES, ICOUNT(verticesCount), GL_UNSIGNED_SHORT, IB_PTR);
+		GL_SetupVbTextured();
+	} else {
+		/* ICOUNT(startVertex) * 2 bytes per index = startVertex * 3 */
+		_glDrawElements(GL_TRIANGLES, ICOUNT(verticesCount), GL_UNSIGNED_SHORT, (const void*)((cc_uintptr)startVertex * 3));
+	}
+}
+#else
+/* The OpenGL 1.1 emulation below cannot start partway through the index buffer */
+void Gfx_BindVb_Textured(GfxResourceID vb) { Gfx_BindVb(vb); }
+
 void Gfx_DrawIndexedTris_T2fC4b(int verticesCount, int startVertex, DrawHints hints) {
 	cc_uint32 offset = startVertex * SIZEOF_VERTEX_TEXTURED;
 	_glVertexPointer(3, GL_FLOAT,        SIZEOF_VERTEX_TEXTURED, (GLpointer)(VB_PTR + offset +  0));
@@ -291,6 +313,7 @@ void Gfx_DrawIndexedTris_T2fC4b(int verticesCount, int startVertex, DrawHints hi
 	_glTexCoordPointer(2, GL_FLOAT,      SIZEOF_VERTEX_TEXTURED, (GLpointer)(VB_PTR + offset + 16));
 	_glDrawElements(GL_TRIANGLES,        ICOUNT(verticesCount),  GL_UNSIGNED_SHORT, IB_PTR);
 }
+#endif
 
 
 /*########################################################################################################################*

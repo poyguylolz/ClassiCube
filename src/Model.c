@@ -240,13 +240,16 @@ void Model_DrawRotate(float angleX, float angleY, float angleZ, struct ModelPart
 	struct ModelVertex* src    = &model->vertices[part->offset];
 	struct VertexTextured* dst = &Models.Vertices[model->index];
 
-	float cosX = Math_CosF(-angleX), sinX = Math_SinF(-angleX);
-	float cosY = Math_CosF(-angleY), sinY = Math_SinF(-angleY);
-	float cosZ = Math_CosF(-angleZ), sinZ = Math_SinF(-angleZ);
+	/* Most parts only rotate around one or two axes, so don't bother with trigonometry for the others */
+	float cosX = 1.0f, sinX = 0.0f, cosY = 1.0f, sinY = 0.0f, cosZ = 1.0f, sinZ = 0.0f;
 	float t, x = part->rotX, y = part->rotY, z = part->rotZ;
 	
 	struct ModelVertex v;
 	int i, count = part->count;
+
+	if (angleX != 0.0f) { cosX = Math_CosF(-angleX); sinX = Math_SinF(-angleX); }
+	if (angleY != 0.0f) { cosY = Math_CosF(-angleY); sinY = Math_SinF(-angleY); }
+	if (angleZ != 0.0f) { cosZ = Math_CosF(-angleZ); sinZ = Math_SinF(-angleZ); }
 
 	for (i = 0; i < count; i++) {
 		v = *src;
