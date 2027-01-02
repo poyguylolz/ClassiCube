@@ -30,9 +30,12 @@ ifdef BUILD_TERMINAL
 	LDFLAGS := $(subst mwindows,mconsole,$(LDFLAGS))
 endif
 
+# Builds are optimised unless DEBUG=1 is given (an unoptimised game runs far slower)
 ifdef RELEASE
 	CFLAGS  += -O$(OPT_LEVEL)
-else
+else ifdef DEBUG
 	CFLAGS  += -g
+else
+	CFLAGS  += -O$(OPT_LEVEL)
 endif
 
