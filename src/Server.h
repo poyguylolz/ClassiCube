@@ -18,6 +18,8 @@ int Ping_NextPingId(void);
 void Ping_Update(int id);
 /* Calculates average ping time based on most recent ping entries */
 int Ping_AveragePingMS(void);
+/* Calculates median ping time based on most recent ping entries */
+int Ping_MedianPingMS(void);
 
 /* Data for currently active connection to a server */
 CC_VAR extern struct _ServerConnectionData {

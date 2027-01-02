@@ -1894,10 +1894,14 @@ static struct ChatCommand TriggerbotCommand = {
 *#########################################################################################################################*/
 static void LagComp_Execute(const cc_string* args, int argsCount) {
 	extern float lagcomp_ms;
+	extern int Ping_MedianPingMS(void);
 	float v;
+	int ping;
 
 	if (!argsCount) {
-		if (lagcomp_ms < 0.0f)       Chat_AddRaw("&e/client: &fLag compensation is automatic (uses your ping).");
+		ping = Ping_MedianPingMS();
+		if (lagcomp_ms < 0.0f && ping)  Chat_Add1("&e/client: &fLag compensation is automatic (your one way ping: %i ms)", &ping);
+		else if (lagcomp_ms < 0.0f)     Chat_AddRaw("&e/client: &fLag compensation is automatic (no ping from this server yet).");
 		else if (lagcomp_ms == 0.0f) Chat_AddRaw("&e/client: &fLag compensation is off.");
 		else                         Chat_Add1("&e/client: &fLag compensation is fixed at %f2 ms", &lagcomp_ms);
 		return;
@@ -1921,9 +1925,9 @@ static struct ChatCommand LagCompCommand = {
 	0,
 	{
 		"&a/client lagcomp [auto|off|ms]",
-		"&eDraws other players where they probably are right now instead of",
-		"&ewhere the network last said, by pushing them ahead along their",
-		"&ecurrent movement by your ping (auto) or a fixed number of ms.",
+		"&eDraws other players where they probably are right now, by",
+		"&epredicting ahead from the newest position the server sent.",
+		"&eauto (default) uses your ping, ms sets it by hand.",
 	}
 };
 

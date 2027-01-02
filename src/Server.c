@@ -105,6 +105,21 @@ int Ping_AveragePingMS(void) {
 	return totalMs / measures;
 }
 
+/* Same as the average, except a few unusually slow (or fast) replies don't change the result */
+int Ping_MedianPingMS(void) {
+	int i, j, count = 0, ms, times[Array_Elems(ping_entries)];
+
+	for (i = 0; i < Array_Elems(ping_entries); i++) {
+		if (!ping_entries[i].sent || !ping_entries[i].recv) continue;
+		ms = Stopwatch_ElapsedMS(ping_entries[i].sent, ping_entries[i].recv);
+
+		for (j = count; j > 0 && times[j - 1] > ms; j--) times[j] = times[j - 1];
+		times[j] = ms;
+		count++;
+	}
+	return count ? times[count / 2] / 2 : 0;
+}
+
 static void Ping_Reset(void) {
 	Mem_Set(ping_entries, 0, sizeof(ping_entries));
 	ping_head = 0;

@@ -1132,9 +1132,293 @@ void LocalPlayer_CalcDefaultSpawn(struct LocalPlayer* p, struct LocationUpdate* 
 *#########################################################################################################################*/
 struct NetPlayer NetPlayers_List[MAX_NET_PLAYERS];
 
+/*########################################################################################################################*
+*----------------------------------------------------Lag compensation-----------------------------------------------------*
+*#########################################################################################################################*/
+/* /client lagcomp in Commands.c. Draws (and picks) other players where they probably are on the */
+/*  server NOW, instead of where they were drawn by the normal (delayed) interpolation.          */
+/*  - predicts from the newest position the server sent, not the smoothed on-screen one          */
+/*  - follows jumps and falls, and does not predict players through walls or floors             */
+/*  - predicts less when a player is slowing down or switching direction                        */
+/*  - blends away prediction mistakes over a few frames instead of snapping                     */
+/* -1 = use your ping, 0 = off, >0 = fixed milliseconds.                                        */
+float lagcomp_ms = -1.0f;
+extern int Ping_MedianPingMS(void);
+
+#define LAG_MAX_LEAD   0.40f /* never predict further ahead than this many seconds */
+#define LAG_SMOOTH     0.07f /* seconds over which prediction mistakes are blended away */
+#define LAG_GRAVITY    32.0f /* blocks per second squared */
+#define LAG_SNAP_DIST  4.0f
+#ifndef LAG_CAUTION
+#define LAG_CAUTION    0.6f  /* how much of the movement is predicted just after turning around */
+#define LAG_RECOVER    0.8f  /* seconds of steady movement before fully predicting again */
+#endif
+
+struct LagTrack {
+	Vec3 pos[3];            /* newest positions from the server, [0] is the latest */
+	int count;
+	cc_uint64 recvTime;     /* when pos[0] arrived */
+	float interval;         /* average seconds between position updates */
+	cc_bool fresh;          /* a new position arrived since the last frame */
+	cc_uint64 drawTime;     /* when last drawn */
+	Vec3 shown, vel, error; /* state for blending out mistakes */
+	float yaw, pitch, rotY;
+	cc_uint64 turnTime;     /* when the player last turned around */
+};
+static struct LagTrack lag_tracks[MAX_NET_PLAYERS];
+
+static struct LagTrack* LagComp_Get(struct Entity* e) {
+	int id = (int)((struct NetPlayer*)e - NetPlayers_List);
+	if (id < 0 || id >= MAX_NET_PLAYERS) return NULL;
+	return &lag_tracks[id];
+}
+
+static float LagComp_Seconds(cc_uint64 from, cc_uint64 to) {
+	return Stopwatch_ElapsedMicroseconds(from, to) / 1000000.0f;
+}
+
+static float LagComp_DistSq(const Vec3* a, const Vec3* b) {
+	float dx = a->x - b->x, dy = a->y - b->y, dz = a->z - b->z;
+	return dx * dx + dy * dy + dz * dz;
+}
+
+/* Called whenever the server sends a new position for a player */
+static void LagComp_OnPosition(struct Entity* e, Vec3 pos, cc_bool teleported) {
+	struct LagTrack* t = LagComp_Get(e);
+	cc_uint64 now;
+	float gap;
+	if (!t) return;
+
+	now = Stopwatch_Measure();
+	if (!t->interval) t->interval = 0.1f;
+	gap = t->count ? LagComp_Seconds(t->recvTime, now) : 0.0f;
+
+	if (teleported || !t->count || LagComp_DistSq(&pos, &t->pos[0]) > 25.0f) {
+		t->count = 0;
+		Vec3_Set(t->error, 0,0,0);
+		t->drawTime = 0;
+	} else if (gap > t->interval * 2.0f + 0.05f) {
+		/* servers stop sending while a player stands still, so older movement is irrelevant */
+		t->count = 1;
+	} else {
+		t->interval += (gap - t->interval) * 0.1f;
+		t->interval  = max(0.03f, min(t->interval, 0.25f));
+	}
+
+	t->pos[2] = t->pos[1];
+	t->pos[1] = t->pos[0];
+	t->pos[0] = pos;
+	if (t->count < 3) t->count++;
+
+	if (t->count == 3 && (t->pos[0].x - t->pos[1].x) * (t->pos[1].x - t->pos[2].x)
+	                   + (t->pos[0].z - t->pos[1].z) * (t->pos[1].z - t->pos[2].z) < 0.0f) {
+		t->turnTime = now;
+	}
+	t->recvTime = now;
+	t->fresh    = true;
+}
+
+/* Estimates the velocity of a player (in blocks per second) */
+static Vec3 LagComp_Velocity(const struct LagTrack* t, cc_bool* falling) {
+	Vec3 v, a, b;
+	float scale = 1.0f / t->interval, speedA, speedB, k, accel;
+	*falling = false;
+
+	Vec3_Sub(&a, &t->pos[0], &t->pos[1]);
+	Vec3_Mul1By(&a, scale);
+	v = a;
+
+	if (t->count == 3) {
+		Vec3_Sub(&b, &t->pos[1], &t->pos[2]);
+		Vec3_Mul1By(&b, scale);
+		speedA = a.x * a.x + a.z * a.z;
+		speedB = b.x * b.x + b.z * b.z;
+
+		if (a.x * b.x + a.z * b.z < 0.0f) {      /* turned around (e.g. strafing) */
+			v.x = a.x; v.z = a.z;
+		} else if (speedA < speedB * 0.64f) {    /* slowing down, probably about to stop */
+			k   = Math_SqrtF(speedA / speedB);
+			v.x = a.x * k; v.z = a.z * k;
+		} else {
+			v.x = a.x * 0.65f + b.x * 0.35f;
+			v.z = a.z * 0.65f + b.z * 0.35f;
+		}
+
+		/* only predict up/down movement when it is clearly a jump or fall */
+		accel = (a.y - b.y) * scale;
+		if (accel < -12.0f && accel > -70.0f) {
+			v.y = a.y - LAG_GRAVITY * t->interval * 0.5f;
+			*falling = true;
+		} else if (!(a.y < -8.0f && b.y < -8.0f)) {
+			v.y = 0.0f;
+		}
+	} else {
+		v.y = 0.0f;
+	}
+
+	/* ignore absurd speeds, e.g. from being pushed or moved by a command */
+	if (v.x * v.x + v.z * v.z > 40.0f * 40.0f) { v.x = 0.0f; v.z = 0.0f; }
+	return v;
+}
+
+/* A player who is dodging from side to side is hard to guess, so predict them less far ahead */
+static float LagComp_Confidence(const struct LagTrack* t, cc_uint64 now) {
+	float since;
+	if (!t->turnTime) return 1.0f;
+
+	since = LagComp_Seconds(t->turnTime, now);
+	return LAG_CAUTION + (1.0f - LAG_CAUTION) * min(since / LAG_RECOVER, 1.0f);
+}
+
+/* Whether a player standing at the given position would be inside a solid block */
+static cc_bool LagComp_Blocked(float px, float py, float pz, float halfW, float bottom, float top) {
+	int x, y, z;
+	int x1 = Math_Floor(px - halfW),  x2 = Math_Floor(px + halfW);
+	int y1 = Math_Floor(py + bottom), y2 = Math_Floor(py + top);
+	int z1 = Math_Floor(pz - halfW),  z2 = Math_Floor(pz + halfW);
+	BlockID block;
+
+	for (y = y1; y <= y2; y++) {
+		for (z = z1; z <= z2; z++) {
+			for (x = x1; x <= x2; x++) {
+				if (!World_Contains(x, y, z)) continue;
+				block = World_GetBlock(x, y, z);
+				if (Blocks.Collide[block] != COLLIDE_SOLID) continue;
+
+				if (px + halfW <= x + Blocks.MinBB[block].x || px - halfW >= x + Blocks.MaxBB[block].x) continue;
+				if (py + top   <= y + Blocks.MinBB[block].y || py + bottom >= y + Blocks.MaxBB[block].y) continue;
+				if (pz + halfW <= z + Blocks.MinBB[block].z || pz - halfW >= z + Blocks.MaxBB[block].z) continue;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* Moves from the last known position towards the predicted one, stopping at walls and floors */
+static Vec3 LagComp_Collide(const struct Entity* e, Vec3 from, Vec3 to, Vec3* vel) {
+	Vec3 cur = from, step;
+	float halfW = e->Size.x * 0.5f, height = e->Size.y;
+	int i, k, steps;
+	float d;
+
+	/* already inside a block (e.g. noclipping), so walls can't be used */
+	if (!World.Loaded || LagComp_Blocked(from.x, from.y, from.z, halfW, 0.55f, height - 0.05f)) return to;
+
+	Vec3_Sub(&step, &to, &from);
+	steps = (int)(Math_SqrtF(step.x * step.x + step.y * step.y + step.z * step.z) * 4.0f) + 1;
+	Vec3_Mul1By(&step, 1.0f / steps);
+
+	for (i = 0; i < steps; i++) {
+		if (step.y && !LagComp_Blocked(cur.x, cur.y + step.y, cur.z, halfW, 0.01f, height)) cur.y += step.y;
+		/* the lowest 0.55 blocks are ignored, so that slabs and stairs can be walked up */
+		if (step.x) {
+			if (!LagComp_Blocked(cur.x + step.x, cur.y, cur.z, halfW, 0.55f, height - 0.05f)) {
+				cur.x += step.x;
+			} else {
+				/* get up close to the wall, rather than stopping a whole step short of it */
+				for (d = step.x * 0.5f, k = 0; k < 4; k++, d *= 0.5f) {
+					if (!LagComp_Blocked(cur.x + d, cur.y, cur.z, halfW, 0.55f, height - 0.05f)) cur.x += d;
+				}
+				step.x = 0.0f; vel->x = 0.0f;
+			}
+		}
+		if (step.z) {
+			if (!LagComp_Blocked(cur.x, cur.y, cur.z + step.z, halfW, 0.55f, height - 0.05f)) {
+				cur.z += step.z;
+			} else {
+				for (d = step.z * 0.5f, k = 0; k < 4; k++, d *= 0.5f) {
+					if (!LagComp_Blocked(cur.x, cur.y, cur.z + d, halfW, 0.55f, height - 0.05f)) cur.z += d;
+				}
+				step.z = 0.0f; vel->z = 0.0f;
+			}
+		}
+	}
+	return cur;
+}
+
+static void NetPlayer_ApplyLagComp(struct Entity* e) {
+	struct NetPlayer* p = (struct NetPlayer*)e;
+	struct LagTrack* t  = LagComp_Get(e);
+	cc_uint64 now;
+	float dt, age, maxAge, lead, weight, keep;
+	Vec3 vel, pred, target, expected;
+	cc_bool falling;
+	if (!t || !t->count) return;
+
+	now = Stopwatch_Measure();
+	dt  = t->drawTime ? LagComp_Seconds(t->drawTime, now) : 1.0f;
+	age = LagComp_Seconds(t->recvTime, now);
+
+	/* how much of the prediction to use: fades out once updates stop arriving */
+	maxAge = t->interval * 1.25f + 0.01f;
+	weight = t->count < 2 ? 0.0f : 1.0f - (age - maxAge) / 0.1f;
+	weight = max(0.0f, min(weight, 1.0f));
+
+	target = e->Position;
+	Vec3_Set(vel, 0,0,0);
+
+	if (weight > 0.0f) {
+		lead = (lagcomp_ms < 0.0f ? (float)Ping_MedianPingMS() : lagcomp_ms) * 0.001f;
+		lead = min(lead + min(age, maxAge), LAG_MAX_LEAD);
+		vel  = LagComp_Velocity(t, &falling);
+		keep = LagComp_Confidence(t, now);
+		vel.x *= keep; vel.z *= keep;
+
+		pred.x = t->pos[0].x + vel.x * lead;
+		pred.y = t->pos[0].y + vel.y * lead - (falling ? 0.5f * LAG_GRAVITY * lead * lead : 0.0f);
+		pred.z = t->pos[0].z + vel.z * lead;
+		pred   = LagComp_Collide(e, t->pos[0], pred, &vel);
+
+		Vec3_Lerp(&target, &e->Position, &pred, weight);
+		Vec3_Mul1By(&vel, weight);
+	}
+
+	if (dt > 0.25f) {
+		/* wasn't drawn for a while */
+		Vec3_Set(t->error, 0,0,0);
+		t->yaw = e->Yaw; t->pitch = e->Pitch; t->rotY = e->RotY;
+	} else if (t->fresh) {
+		/* keep showing the player where they appeared to be heading, then blend to the new guess */
+		expected.x = t->shown.x + t->vel.x * dt;
+		expected.y = t->shown.y;
+		expected.z = t->shown.z + t->vel.z * dt;
+		Vec3_Sub(&t->error, &expected, &target);
+		if (LagComp_DistSq(&expected, &target) > LAG_SNAP_DIST * LAG_SNAP_DIST) {
+			Vec3_Set(t->error, 0,0,0);
+		}
+	} else {
+		keep = LAG_SMOOTH / (LAG_SMOOTH + dt);
+		Vec3_Mul1By(&t->error, keep);
+	}
+
+	Vec3_Add(&e->Position, &target, &t->error);
+	t->shown    = e->Position;
+	t->vel      = vel;
+	t->fresh    = false;
+	t->drawTime = now;
+
+	/* look direction: head towards the newest angles too, otherwise it trails behind the body */
+	t->yaw   = Math_LerpAngle(t->yaw,   p->Interp.CurAngles.Yaw,   dt / (dt + 0.03f));
+	t->pitch = Math_LerpAngle(t->pitch, p->Interp.CurAngles.Pitch, dt / (dt + 0.03f));
+	t->rotY  = Math_LerpAngle(t->rotY,  p->Interp.CurAngles.Yaw,   dt / (dt + 0.08f));
+	if (weight > 0.0f) {
+		e->Yaw   = Math_LerpAngle(e->Yaw,   t->yaw,   weight);
+		e->Pitch = Math_LerpAngle(e->Pitch, t->pitch, weight);
+		e->RotY  = Math_LerpAngle(e->RotY,  t->rotY,  weight);
+	} else {
+		t->yaw = e->Yaw; t->pitch = e->Pitch; t->rotY = e->RotY;
+	}
+}
+/* End of lag compensation */
+
 static void NetPlayer_SetLocation(struct Entity* e, struct LocationUpdate* update) {
 	struct NetPlayer* p = (struct NetPlayer*)e;
 	NetInterpComp_SetLocation(&p->Interp, update, e);
+
+	if (update->flags & LU_HAS_POS) {
+		LagComp_OnPosition(e, p->Interp.CurPos, (update->flags & LU_POS_MODEMASK) == LU_POS_ABSOLUTE_INSTANT);
+	}
 }
 
 static void NetPlayer_Tick(struct Entity* e, float delta) {
@@ -1145,67 +1429,10 @@ static void NetPlayer_Tick(struct Entity* e, float delta) {
 	AnimatedComp_Update(e, e->prev.pos, e->next.pos, delta);
 }
 
-/* In-game lag compensation, /client lagcomp in Commands.c. Draws (and picks) */
-/* other players where they probably are NOW instead of where the network     */
-/* last said, by pushing them ahead along their current movement.            */
-/* -1 = use your ping, 0 = off, >0 = fixed milliseconds.                      */
-float lagcomp_ms = 0.0f;
-extern int Ping_AveragePingMS(void);
-
-/* Smoothed per-player velocity, so the lead doesn't flicker. The raw prev->next */
-/* step per tick doesn't work: network updates arrive unevenly, so it is 0 on    */
-/* some ticks and double on others and the player jumps backwards and forwards.  */
-/* Instead velocity is measured from the smooth rendered position over real time */
-/* and eased over roughly 200ms.                                                 */
-static Vec3 lag_lastBase[MAX_NET_PLAYERS];
-static Vec3 lag_vel[MAX_NET_PLAYERS];
-static cc_uint64 lag_stamp[MAX_NET_PLAYERS];
-
-static void NetPlayer_ApplyLagComp(struct Entity* e) {
-	int id = (int)((struct NetPlayer*)e - NetPlayers_List);
-	cc_uint64 now;
-	float ms, dt, dx, dz, a;
-
-	if (id < 0 || id >= MAX_NET_PLAYERS) return;
-	now = Stopwatch_Measure();
-
-	if (!lag_stamp[id]) { /* first time seen */
-		lag_lastBase[id].x = e->Position.x; lag_lastBase[id].z = e->Position.z;
-		lag_vel[id].x = 0.0f; lag_vel[id].z = 0.0f;
-		lag_stamp[id] = now;
-		return;
-	}
-
-	dt = Stopwatch_ElapsedMicroseconds(lag_stamp[id], now) / 1000000.0f;
-	dx = e->Position.x - lag_lastBase[id].x;
-	dz = e->Position.z - lag_lastBase[id].z;
-
-	/* A second render pass in the same frame (e.g. the portal preview) sees an */
-	/* identical position a moment later - skip it, or it would read as "not    */
-	/* moving" and drag the velocity down. Still updates every 50ms when idle.  */
-	if (dt > 0.002f && (dx != 0.0f || dz != 0.0f || dt >= 0.05f)) {
-		if (dt > 0.25f || dx * dx + dz * dz > 25.0f) { /* wasn't drawn for a while, or teleported */
-			lag_vel[id].x = 0.0f; lag_vel[id].z = 0.0f;
-		} else {
-			a = dt / (dt + 0.2f);
-			lag_vel[id].x += (dx / dt - lag_vel[id].x) * a;
-			lag_vel[id].z += (dz / dt - lag_vel[id].z) * a;
-		}
-		lag_lastBase[id].x = e->Position.x; lag_lastBase[id].z = e->Position.z;
-		lag_stamp[id] = now;
-	}
-
-	ms = lagcomp_ms < 0.0f ? (float)Ping_AveragePingMS() : lagcomp_ms;
-	if (ms > 500.0f) ms = 500.0f;
-	/* horizontal only: jumps/falls aren't predictable */
-	e->Position.x += lag_vel[id].x * ms * 0.001f;
-	e->Position.z += lag_vel[id].z * ms * 0.001f;
-}
-
 static void NetPlayer_RenderModel(struct Entity* e, float delta, float t) {
 	Vec3_Lerp(&e->Position, &e->prev.pos, &e->next.pos, t);
-	if (lagcomp_ms != 0.0f) NetPlayer_ApplyLagComp(e);
 	Entity_LerpAngles(e, t);
+	if (lagcomp_ms != 0.0f) NetPlayer_ApplyLagComp(e);
 
 	AnimatedComp_GetCurrent(e, t);
 	e->ShouldRender = Model_ShouldRender(e);
@@ -1230,6 +1457,9 @@ static const struct EntityVTABLE netPlayer_VTABLE = {
 	NetPlayer_RenderModel, NetPlayer_ShouldRenderName
 };
 void NetPlayer_Init(struct NetPlayer* p) {
+	struct LagTrack* t = LagComp_Get(&p->Base);
+	if (t) Mem_Set(t, 0, sizeof(struct LagTrack));
+
 	Mem_Set(p, 0, sizeof(struct NetPlayer));
 	Entity_Init(&p->Base);
 	p->Base.Flags |= ENTITY_FLAG_CLASSIC_ADJUST;
